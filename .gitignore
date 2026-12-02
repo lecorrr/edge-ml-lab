@@ -1,0 +1,27 @@
+# Datasets are downloaded and checked against a manifest at run time, never committed
+# (SKAB is GPL-3.0). Runs are records of what produced a result, kept outside git.
+data/
+runs/
+build/
+
+# Model files written by `edgeml sensors study --export`; CI builds the firmware from them.
+firmware/esp32s3/main/model/
+
+# ESP-IDF outputs
+firmware/esp32s3/build/
+firmware/esp32s3/managed_components/
+firmware/esp32s3/dependencies.lock
+firmware/esp32s3/sdkconfig
+firmware/esp32s3/sdkconfig.old
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.coverage
+coverage.xml
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/

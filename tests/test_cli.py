@@ -1,0 +1,71 @@
+"""The command line: argument checks, the fetch command, and how failures are reported."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from edgeml import __version__
+from edgeml.cli import EXIT_FAILED, EXIT_OK, file_name, main
+from edgeml.sensors import skab
+
+from skab_tree import csv_text, make_clone
+
+
+def test_version_is_printed(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(["--version"])
+    assert stopped.value.code == 0
+    assert capsys.readouterr().out.strip() == f"edgeml {__version__}"
+
+
+@pytest.mark.parametrize("epochs", ["0", "-3"])
+def test_epochs_must_be_positive(epochs: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(["sensors", "study", "--epochs", epochs])
+    assert stopped.value.code == 2
+    assert f"must be at least 1, got {int(epochs)}" in capsys.readouterr().err
+
+
+def use_stand_in(clone: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manifest = make_clone(clone)
+    monkeypatch.setattr(skab.Manifest, "bundled", classmethod(lambda cls: manifest))
+
+
+def test_fetch_reports_what_it_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    use_stand_in(tmp_path / "clone", monkeypatch)
+    args = [
+        "sensors",
+        "fetch",
+        "--data",
+        str(tmp_path / "data"),
+        "--source",
+        str(tmp_path / "clone"),
+    ]
+    assert main(args) == EXIT_OK
+    assert "3 experiments, 900 normal rows" in capsys.readouterr().out
+
+
+def test_a_changed_file_fails_the_fetch_and_names_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    use_stand_in(tmp_path / "clone", monkeypatch)
+    (tmp_path / "clone" / "data/valve1/2.csv").write_text(csv_text(700, True, 1))
+    args = [
+        "sensors",
+        "fetch",
+        "--data",
+        str(tmp_path / "data"),
+        "--source",
+        str(tmp_path / "clone"),
+    ]
+    assert main(args) == EXIT_FAILED
+    assert "changed data/valve1/2.csv" in capsys.readouterr().err
+
+
+def test_artifact_file_names_are_plain() -> None:
+    assert file_name("pruned 50% + int8 PTQ") == "pruned-50-int8-ptq"
+    assert file_name("channels 8/4 + int8 PTQ") == "channels-8-4-int8-ptq"
