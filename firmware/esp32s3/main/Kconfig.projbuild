@@ -1,0 +1,11 @@
+menu "edge-ml-lab"
+
+    config EDGEML_QEMU
+        bool "Build for the QEMU emulator"
+        default n
+        help
+            Labels timings as emulated (QEMU is not cycle-accurate) and restarts after the boot
+            checks. With QEMU started with -no-reboot, the restart ends the emulator, so CI does
+            not wait for a timeout.
+
+endmenu

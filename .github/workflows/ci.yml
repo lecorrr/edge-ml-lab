@@ -1,0 +1,84 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint, types, tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-extras
+      - run: make check
+
+  sensors:
+    name: Sensors pipeline on SKAB, then the firmware detector on this machine
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-extras
+      - name: Fetch SKAB at its pinned commit, every file checked
+        run: make data
+      - name: Study with one seed and two epochs, exporting the firmware files
+        run: make smoke
+      - name: Firmware detector and TFLite Micro against the golden data
+        run: make firmware-host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-model
+          path: firmware/esp32s3/main/model
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-run
+          path: build/runs
+
+  esp32s3:
+    name: ESP32-S3 firmware, built and booted in QEMU
+    needs: sensors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container: espressif/idf:v5.5.6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware-model
+          path: firmware/esp32s3/main/model
+      - name: Build for the board
+        shell: bash
+        working-directory: firmware/esp32s3
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . "$IDF_PATH/export.sh"
+          idf.py set-target esp32s3
+          idf.py build
+          idf.py size
+      - name: Boot in QEMU and run the replay check
+        shell: bash
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0
+          python "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa
+          . "$IDF_PATH/export.sh"
+          firmware/esp32s3/qemu_check.sh

@@ -9,6 +9,7 @@ firmware/esp32s3/main/model/
 
 # ESP-IDF outputs
 firmware/esp32s3/build/
+firmware/esp32s3/build-qemu/
 firmware/esp32s3/managed_components/
 firmware/esp32s3/dependencies.lock
 firmware/esp32s3/sdkconfig

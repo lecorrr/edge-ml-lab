@@ -1,0 +1,6 @@
+# The board build: any ESP32-S3 module. Values not set here are ESP-IDF's defaults.
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+# printf of doubles and TFLite Micro's Invoke need more than the default 3.5 KB.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

@@ -135,7 +135,7 @@ def test_blended_targets_are_the_convex_combination() -> None:
 
 def test_export_writes_headers_the_firmware_can_trust(int8_model: bytes, tmp_path: Path) -> None:
     arena = minimal_arena_bytes(int8_model)
-    facts = export.write_firmware_files(tmp_path, int8_model, arena, random_windows(3, seed=8))
+    facts = export.write_firmware_files(tmp_path, int8_model, arena)
     data = (tmp_path / "model_data.cc").read_text()
     assert len(re.findall(r"0x[0-9a-f]{2}", data)) == len(int8_model)
     assert f"g_model_len = {len(int8_model)};" in data
@@ -143,9 +143,24 @@ def test_export_writes_headers_the_firmware_can_trust(int8_model: bytes, tmp_pat
     assert f'#define MODEL_VERSION "{facts.version}"' in config
     expected_arena = int(np.ceil(arena * export.ARENA_MARGIN / 16) * 16)
     assert f"#define MODEL_ARENA_BYTES {expected_arena}" in config
+    # Threshold constants are doubles: the device computes the threshold in double, like numpy.
+    assert "#define MODEL_UCL_FACTOR 1.3333333333333333\n" in config
+    assert "#define MODEL_UCL_QUANTILE 0.999\n" in config
+    ops = (tmp_path / "model_ops.h").read_text()
+    assert f"constexpr int kModelOpCount = {len(facts.ops)};" in ops
+    assert "resolver.AddConv2D()" in ops
+    assert "resolver.AddTransposeConv()" in ops
     golden = (tmp_path / "golden_vectors.h").read_text()
-    assert "#define GOLDEN_COUNT 3" in golden
+    assert "#define GOLDEN_COUNT 6" in golden
+    stream = (tmp_path / "golden_stream.h").read_text()
+    assert "#define STREAM_ROWS 700" in stream
+    assert "static const double kStreamThreshold = " in stream
     assert facts.channels == CHANNELS
+
+
+def test_an_op_without_a_resolver_method_stops_the_export() -> None:
+    with pytest.raises(SensorsError, match="no op-resolver method known for MYSTERY_OP"):
+        export._ops(("CONV_2D", "MYSTERY_OP"))
 
 
 def test_arena_search_survives_tflite_micro_crashing_on_a_small_arena() -> None:

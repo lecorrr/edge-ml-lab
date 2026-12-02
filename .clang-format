@@ -1,0 +1,3 @@
+# C++ in firmware/: Google style, 100 columns like the Python side.
+BasedOnStyle: Google
+ColumnLimit: 100

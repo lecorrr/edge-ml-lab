@@ -39,6 +39,10 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("--data", type=Path, default=Path("data"))
     fetch.add_argument("--source", help="a local SKAB clone, or an HTTPS archive URL")
 
+    export = commands.add_parser("export", help="write a recorded run's model for the firmware")
+    export.add_argument("--run", type=Path, required=True, help="a run directory from `study`")
+    export.add_argument("--out", type=Path, default=Path("firmware/esp32s3/main/model"))
+
     study = commands.add_parser("study", help="train, compress, score and export")
     study.add_argument("--data", type=Path, default=Path("data"))
     study.add_argument("--runs", type=Path, default=Path("runs"))
@@ -51,9 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        if args.command == "fetch":
-            return _fetch(args)
-        return _study(args)
+        commands = {"fetch": _fetch, "export": _export, "study": _study}
+        return commands[args.command](args)
     except SensorsError as error:
         print(f"edgeml: {error}", file=sys.stderr)
         return EXIT_FAILED
@@ -68,9 +71,28 @@ def _fetch(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _export(args: argparse.Namespace) -> int:
+    from edgeml.sensors import export
+
+    record_path = args.run / "record.json"
+    if not record_path.is_file():
+        raise SensorsError(f"{args.run} is not a run directory: no record.json")
+    record = json.loads(record_path.read_text())
+    if "metrics" not in record:
+        raise SensorsError(f"{args.run} has not finished: its record has no metrics")
+    deployed = record["metrics"]["deployed"]
+    # The file name as recorded, looked up inside the given directory, so a moved run still works.
+    model_path = args.run / Path(record["artifacts"][deployed["name"]]).name
+    facts = export.write_firmware_files(
+        args.out, model_path.read_bytes(), int(deployed["extra"]["arena_bytes"])
+    )
+    print(f"{args.out}: {deployed['name']}, model {facts.version}, ops {', '.join(facts.ops)}")
+    return EXIT_OK
+
+
 def _study(args: argparse.Namespace) -> int:
     from edgeml.runs import start_run
-    from edgeml.sensors import export, report, skab, study, synthetic
+    from edgeml.sensors import export, report, skab, study
 
     root = skab.fetch(args.data)
     config = study.StudyConfig(seeds=tuple(args.seeds))
@@ -99,9 +121,8 @@ def _study(args: argparse.Namespace) -> int:
     artifacts["report"] = str(run.path("report.md"))
     summary: dict[str, object] = {"deployed": asdict(result.deployed)}
     if args.export:
-        golden = synthetic.golden_windows(data.channels)
         arena = int(result.deployed.extra["arena_bytes"])
-        facts = export.write_firmware_files(args.export, result.deployed_model, arena, golden)
+        facts = export.write_firmware_files(args.export, result.deployed_model, arena)
         artifacts["firmware"] = str(args.export)
         summary["model_version"] = facts.version
     run.finish(summary, artifacts)

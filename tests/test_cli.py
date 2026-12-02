@@ -69,3 +69,11 @@ def test_a_changed_file_fails_the_fetch_and_names_the_file(
 def test_artifact_file_names_are_plain() -> None:
     assert file_name("pruned 50% + int8 PTQ") == "pruned-50-int8-ptq"
     assert file_name("channels 8/4 + int8 PTQ") == "channels-8-4-int8-ptq"
+
+
+def test_export_needs_a_finished_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["sensors", "export", "--run", str(tmp_path)]) == EXIT_FAILED
+    assert "is not a run directory: no record.json" in capsys.readouterr().err
+    (tmp_path / "record.json").write_text('{"name": "sensors-study"}')
+    assert main(["sensors", "export", "--run", str(tmp_path)]) == EXIT_FAILED
+    assert "has not finished" in capsys.readouterr().err

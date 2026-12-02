@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
+import numpy.typing as npt
 
 from edgeml.sensors.contracts import WINDOW, Experiment, Reconstructor, SensorsError
 from edgeml.sensors.metrics import Confusion, bootstrap_interval, pooled
@@ -49,21 +50,37 @@ class Evaluation:
         }
 
 
-def score_experiment(
+@dataclass(frozen=True)
+class StreamScores:
+    """What a device computes on one recording: its threshold, then per scored window the
+    residual and whether it alarms. The firmware's replay check compares against these."""
+
+    threshold: float
+    residuals: npt.NDArray[np.float64]
+    alarms: npt.NDArray[np.bool_]
+
+
+def score_stream(
     reconstructor: Reconstructor, experiment: Experiment, window: int = WINDOW
-) -> ExperimentResult:
+) -> StreamScores:
     standardizer = Standardizer.fit(experiment.calibration)
     calibration = windows(standardizer.apply(experiment.calibration), window)
     threshold = upper_control_limit(residuals(calibration, reconstructor.reconstruct(calibration)))
-    scored_rows = experiment.scored
-    scored = windows(standardizer.apply(scored_rows), window)
-    alarms = residuals(scored, reconstructor.reconstruct(scored)) > threshold
-    prediction = window_rule(alarms, window, scored_rows.shape[0])
+    scored = windows(standardizer.apply(experiment.scored), window)
+    scored_residuals = residuals(scored, reconstructor.reconstruct(scored))
+    return StreamScores(threshold, scored_residuals, scored_residuals > threshold)
+
+
+def score_experiment(
+    reconstructor: Reconstructor, experiment: Experiment, window: int = WINDOW
+) -> ExperimentResult:
+    scores = score_stream(reconstructor, experiment, window)
+    prediction = window_rule(scores.alarms, window, experiment.scored.shape[0])
     return ExperimentResult(
         name=experiment.name,
         group=experiment.group,
         confusion=Confusion.from_labels(experiment.scored_labels, prediction),
-        threshold=threshold,
+        threshold=scores.threshold,
     )
 
 

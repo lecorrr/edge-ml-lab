@@ -19,7 +19,14 @@ from edgeml.sensors import skab, study  # noqa: E402
 
 from skab_tree import make_clone  # noqa: E402
 
-FIRMWARE_FILES = {"model_data.h", "model_data.cc", "model_config.h", "golden_vectors.h"}
+FIRMWARE_FILES = {
+    "model_data.h",
+    "model_data.cc",
+    "model_config.h",
+    "model_ops.h",
+    "golden_vectors.h",
+    "golden_stream.h",
+}
 
 
 def test_the_study_runs_end_to_end_and_exports_firmware_files(
@@ -52,3 +59,10 @@ def test_the_study_runs_end_to_end_and_exports_firmware_files(
     report = (run / "report.md").read_text()
     assert f"| {deployed['name']} **(deployed)** |" in report
     assert {p.name for p in (tmp_path / "firmware").iterdir()} == FIRMWARE_FILES
+
+    # A recorded run exports again, byte for byte, without retraining.
+    assert main(["sensors", "export", "--run", str(run), "--out", str(tmp_path / "again")]) == 0
+    for name in FIRMWARE_FILES:
+        assert (tmp_path / "again" / name).read_bytes() == (
+            tmp_path / "firmware" / name
+        ).read_bytes()

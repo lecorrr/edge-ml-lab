@@ -117,3 +117,16 @@ def test_golden_windows_are_seeded_and_half_of_them_alarm() -> None:
     assert (peaks[:3] < 2.5).all()
     with pytest.raises(SensorsError, match="at least 2 channels"):
         synthetic.golden_windows(channels=1)
+
+
+def test_the_golden_stream_is_seeded_raw_scale_data_with_a_scored_anomaly() -> None:
+    stream = synthetic.golden_stream(channels=8)
+    again = synthetic.golden_stream(channels=8)
+    np.testing.assert_array_equal(stream.rows, again.rows)
+    assert stream.rows.shape == (700, 8)
+    # Raw sensor scale, not standardised: the device's own standardisation has work to do.
+    assert np.abs(stream.calibration.mean(axis=0)).max() > 5
+    assert stream.anomaly[:CALIBRATION_ROWS].sum() == 0
+    assert 0 < stream.scored_labels.sum() < stream.scored_labels.size
+    with pytest.raises(SensorsError, match="needs a channel"):
+        synthetic.golden_stream(channels=8, rows=CALIBRATION_ROWS + 10)

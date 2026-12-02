@@ -1,0 +1,5 @@
+# Components from the Espressif registry. Pinned: a new TFLite Micro can change int8 results,
+# and the replay check would have to be re-run against it.
+dependencies:
+  idf: ">=5.1"
+  espressif/esp-tflite-micro: "==1.4.4"

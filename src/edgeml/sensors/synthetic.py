@@ -113,3 +113,24 @@ def golden_windows(channels: int, count: int = 6, seed: int = 7) -> FloatArray:
     out[count // 2 :, WINDOW // 2, 0] += 6.0
     out[count // 2 :, WINDOW // 2 :, 1] += 3.0
     return out.astype(np.float32)
+
+
+def golden_stream(channels: int, rows: int = 700, seed: int = 11) -> Experiment:
+    """A raw recording for the firmware's streaming check, from a seeded signal, not from SKAB.
+
+    Channels get different offsets and scales, as real sensors do, so the device's own
+    standardisation is exercised; a level shift on channel 0 in the scored part makes alarms.
+    """
+    if channels < 1 or rows < CALIBRATION_ROWS + 3 * WINDOW:
+        raise SensorsError(
+            f"a golden stream needs a channel and {CALIBRATION_ROWS + 3 * WINDOW} rows"
+        )
+    rng = np.random.default_rng(seed)
+    t = np.arange(rows, dtype=np.float64)[:, None]
+    periods = rng.uniform(20, 120, channels)
+    phases = rng.uniform(0, 2 * np.pi, channels)
+    clean = np.sin(2 * np.pi * t / periods + phases) + 0.3 * rng.normal(size=(rows, channels))
+    raw = rng.uniform(-50, 50, channels) + rng.uniform(0.5, 5, channels) * clean
+    start = CALIBRATION_ROWS + (rows - CALIBRATION_ROWS) // 3
+    shift = Injection(Kind.LEVEL_SHIFT, 0, start, (rows - start) // 2, magnitude=6.0)
+    return inject(raw.astype(np.float32), shift, rng)

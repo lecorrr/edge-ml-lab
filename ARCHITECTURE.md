@@ -7,7 +7,7 @@ One repository, three model tracks and one firmware, sharing a pipeline: data wi
 | `sensors` | TensorFlow / Keras, TFLite, TFLite Micro | ESP32-S3 (TFLM + ESP-NN), any Cortex-M via the same model | built |
 | `vision` | PyTorch / Ultralytics, ONNX Runtime, TensorRT | desktop GPU (RTX 4060 Ti) | planned |
 | `metrology` | OpenCV, NumPy | any CPU | planned |
-| `firmware/esp32s3` | ESP-IDF, C++ | ESP32-S3, QEMU in CI | planned |
+| `firmware/esp32s3` | ESP-IDF, C++, TFLite Micro | ESP32-S3; QEMU and the host in CI | built; on-board measurements pending |
 
 ## Layout
 
@@ -34,7 +34,16 @@ src/edgeml/
     export.py          adapter: C arrays and golden vectors for the firmware
     study.py           orchestration of the whole sensors study
 tests/                 one file per module or behaviour; tests/skab_tree.py builds a stand-in SKAB
+
+firmware/
+  common/              portable C++: the detector (a mirror of the Python one), the replay check, boot
+  host/                CMake build of common/ and TFLite Micro for this computer; unit and replay tests
+  esp32s3/             ESP-IDF project: app_main, sdkconfig for the board and for QEMU
+    main/model/        written by `edgeml sensors export`, git-ignored
+docs/handoff.md        what the firmware receives from the export and how each promise is checked
 ```
+
+`firmware/common` may include TFLite Micro and the generated model files, never ESP-IDF: that is what lets the host build run the board's code path. Board specifics (clock, task yield, restart) enter through `edgeml::Platform` from `app_main.cc` or `host_main.cc`.
 
 ## Rules
 

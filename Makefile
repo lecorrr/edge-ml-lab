@@ -1,8 +1,13 @@
 # One command per job. CI runs `make check` on every push, so green here means green there.
 
 MODEL_DIR := firmware/esp32s3/main/model
+TFLM_DIR := build/deps/esp-tflite-micro
+# Bounded on purpose: a bare -j starts every compile at once and can exhaust memory.
+JOBS ?= $(shell nproc)
+# The newest recorded study unless given: make firmware-model RUN=runs/<run>
+RUN ?= $(lastword $(sort $(wildcard runs/*-sensors-study)))
 
-.PHONY: check lint types test data study smoke
+.PHONY: check lint types test data study smoke firmware-model firmware-host
 
 check: lint types test
 
@@ -27,3 +32,15 @@ study: data
 # The same pipeline, one seed and two epochs: proves every stage runs, measures nothing.
 smoke: data
 	uv run edgeml sensors study --seeds 0 --epochs 2 --runs build/runs --export $(MODEL_DIR)
+
+# A recorded run's deployed model, as the files the firmware builds from.
+firmware-model:
+	uv run edgeml sensors export --run $(RUN) --out $(MODEL_DIR)
+
+# The firmware's detector and TFLite Micro built for this computer, checked against the golden
+# data in $(MODEL_DIR): the same code and kernels the board runs, without the board.
+firmware-host:
+	firmware/host/fetch_tflm.sh $(TFLM_DIR)
+	cmake -S firmware/host -B build/host -DTFLM_DIR=$(abspath $(TFLM_DIR)) -DMODEL_DIR=$(abspath $(MODEL_DIR))
+	cmake --build build/host --parallel $(JOBS)
+	ctest --test-dir build/host --output-on-failure
