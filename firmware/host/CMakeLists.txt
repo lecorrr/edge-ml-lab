@@ -18,10 +18,17 @@ if(NOT EXISTS "${MODEL_DIR}/model_config.h")
   message(FATAL_ERROR "no model files in '${MODEL_DIR}': run `edgeml sensors export` first")
 endif()
 
+set(EDGEML_SANITIZE "" CACHE STRING "sanitizers for every target, e.g. address,undefined")
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # As on the board: no exceptions, no RTTI.
 add_compile_options(-fno-exceptions -fno-rtti)
+if(EDGEML_SANITIZE)
+  # This build exists only to check the code, so any sanitizer report ends the run.
+  add_compile_options(-fsanitize=${EDGEML_SANITIZE} -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=${EDGEML_SANITIZE})
+endif()
 
 # TFLite Micro with its reference kernels: the sources esp-tflite-micro's own CMakeLists.txt
 # lists, minus the ESP-specific timer and the esp-nn kernels.
@@ -71,7 +78,8 @@ add_library(edgeml_firmware STATIC
   ${common}/detector.cc ${common}/replay.cc ${common}/app.cc ${MODEL_DIR}/model_data.cc)
 target_include_directories(edgeml_firmware PUBLIC "${common}" "${MODEL_DIR}")
 target_link_libraries(edgeml_firmware PUBLIC tflm)
-set(strict -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -ffp-contract=off)
+# -O2 as on the board: some warnings (maybe-uninitialized) only exist with optimisation.
+set(strict -O2 -Wall -Wextra -Werror -Wshadow -Wdouble-promotion -ffp-contract=off)
 target_compile_options(edgeml_firmware PRIVATE ${strict})
 
 add_executable(replay_host host_main.cc)

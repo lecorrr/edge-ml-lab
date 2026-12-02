@@ -4,6 +4,8 @@ MODEL_DIR := firmware/esp32s3/main/model
 TFLM_DIR := build/deps/esp-tflite-micro
 # Bounded on purpose: a bare -j starts every compile at once and can exhaust memory.
 JOBS ?= $(shell nproc)
+# The host build only checks code, so it runs under the sanitizers: make firmware-host SANITIZE=
+SANITIZE ?= address,undefined
 # The newest recorded study unless given: make firmware-model RUN=runs/<run>
 RUN ?= $(lastword $(sort $(wildcard runs/*-sensors-study)))
 
@@ -25,7 +27,7 @@ test:
 data:
 	uv run edgeml sensors fetch
 
-# The full sensors study: three seeds, every stage. About 1.5 hours on 2 CPU cores.
+# The full sensors study: three seeds, every stage. About 45 minutes on 2 CPU cores.
 study: data
 	uv run edgeml sensors study --export $(MODEL_DIR)
 
@@ -41,6 +43,7 @@ firmware-model:
 # data in $(MODEL_DIR): the same code and kernels the board runs, without the board.
 firmware-host:
 	firmware/host/fetch_tflm.sh $(TFLM_DIR)
-	cmake -S firmware/host -B build/host -DTFLM_DIR=$(abspath $(TFLM_DIR)) -DMODEL_DIR=$(abspath $(MODEL_DIR))
+	cmake -S firmware/host -B build/host -DTFLM_DIR=$(abspath $(TFLM_DIR)) -DMODEL_DIR=$(abspath $(MODEL_DIR)) \
+	  -DEDGEML_SANITIZE=$(SANITIZE)
 	cmake --build build/host --parallel $(JOBS)
 	ctest --test-dir build/host --output-on-failure
