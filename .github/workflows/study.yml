@@ -1,4 +1,4 @@
-# The full sensors study, on demand, so anyone can reproduce the README's numbers.
+# The full study, on demand: reproduces the README's numbers.
 name: sensors study
 
 on:

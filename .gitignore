@@ -1,10 +1,9 @@
-# Datasets are downloaded and checked against a manifest at run time, never committed
-# (SKAB is GPL-3.0). Runs are records of what produced a result, kept outside git.
+# SKAB is GPL-3.0: downloaded and checked at run time, never committed. Runs stay local.
 data/
 runs/
 build/
 
-# Model files written by `edgeml sensors study --export`; CI builds the firmware from them.
+# Written by `edgeml sensors export`.
 firmware/esp32s3/main/model/
 
 # ESP-IDF outputs

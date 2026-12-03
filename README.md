@@ -2,9 +2,7 @@
 
 [![ci](https://github.com/lecorrr/edge-ml-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/lecorrr/edge-ml-lab/actions/workflows/ci.yml)
 
-Models trained, compressed and deployed to edge hardware, with every number traceable to a run record and a commit.
-
-The first track is complete: anomaly detection on industrial sensor data ([SKAB](https://github.com/waico/SKAB)), compressed to an int8 model that runs in TensorFlow Lite Micro on an ESP32-S3. The firmware's C++ detector reproduces the Python one exactly: byte-identical int8 outputs, the same threshold, the same alarms.
+Anomaly detection on industrial sensor data ([SKAB](https://github.com/waico/SKAB)), compressed to an int8 model that runs in TensorFlow Lite Micro on an ESP32-S3. The firmware's C++ detector reproduces the Python one exactly: byte-identical int8 outputs, the same threshold, the same alarms. Every number below traces to a run record and a commit.
 
 ## Results
 
@@ -16,7 +14,7 @@ SKAB outlier detection: 34 experiments, each scored on its rows after the first 
 | SKAB Conv-AE, reproduced here (3 seeds) | one model per experiment | | | 0.783 (seeds 0.783-0.784) | 13.6 | 28.0 |
 | **Deployed: 1,488-parameter student, int8, TFLite Micro** | 1,488 | 9.9 KiB | 6.6 KiB | **0.818** (0.770-0.854) | **11.9** | **23.7** |
 
-The deployed model is on par with the best published result, and the model itself takes 9.9 KiB of flash and 6.6 KiB of tensor arena, at 52k multiply-accumulates per window. The interval contains 0.78, so this is parity, not a proven win. It is also not a like-for-like leaderboard entry: SKAB's baselines train on each experiment's first 400 rows, while this model trains once on all of them plus the anomaly-free recording, as a shipped model would; calibration and scoring are SKAB's, per experiment.
+The deployed model is on par with the best published result in 9.9 KiB of flash and 6.6 KiB of tensor arena, at 52k multiply-accumulates per window. The interval contains 0.78, so this is parity, not a proven win. Nor is it a like-for-like leaderboard entry: SKAB's baselines train on each experiment's first 400 rows, while this model trains once on all of them plus the anomaly-free recording, as a shipped model would. Calibration and scoring are SKAB's, per experiment.
 
 What the study found:
 
@@ -78,7 +76,7 @@ The replay passes only if every golden window's int8 output is byte-identical to
 
 ## Reproduce
 
-Python 3.12 and [uv](https://docs.astral.sh/uv/). Everything else is pinned in `uv.lock`. The sensors track runs on the CPU; a GPU is neither needed nor used.
+Python 3.12 and [uv](https://docs.astral.sh/uv/); everything else is pinned in `uv.lock`. Training runs on the CPU: the models are tiny, and CPU runs reproduce the recorded numbers.
 
 ```bash
 uv sync --all-extras
@@ -89,22 +87,20 @@ make firmware-model   # the newest run's deployed model as firmware files
 make firmware-host    # the firmware's detector on this computer against the golden data
 ```
 
-On an ESP32-S3, with [ESP-IDF v5.5](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32s3/get-started/):
+On an ESP32-S3, with [ESP-IDF v5.5.6](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32s3/get-started/):
 
 ```bash
 cd firmware/esp32s3
-idf.py set-target esp32s3 build flash monitor   # the boot log ends with "edgeml: replay PASS"
+idf.py set-target esp32s3 build flash monitor   # the boot log prints "edgeml: replay PASS"
 ```
 
 ## Repository
 
-[`ARCHITECTURE.md`](ARCHITECTURE.md) has the layout, the import rules (the core never imports TensorFlow; a test enforces it) and how to extend each part. In short: `src/edgeml/sensors` holds the core (protocol, metrics, selection, report) and the adapters (SKAB, Keras, compression, LiteRT and TFLite Micro runtimes, export); `firmware/` holds the C++ and the ESP-IDF project; CI runs lint, types and tests, a smoke study on SKAB with the host replay, then the board build and a QEMU boot.
+[`ARCHITECTURE.md`](ARCHITECTURE.md) has the layout, the import rules (the core never imports TensorFlow; a test enforces it) and how to extend each part. In short: `src/edgeml/sensors` holds the core (protocol, metrics, selection, report) and the adapters (SKAB, Keras, compression, LiteRT and TFLite Micro runtimes, export); `firmware/` holds the C++ and the ESP-IDF project. CI runs lint, types and tests, a smoke study on SKAB with the host replay, then the board build and a QEMU boot.
 
-## Next
+## Pending
 
-- **On the board:** latency and power with the S3 assembly kernels, then live input from an MPU6050 on a fan, with its own recordings and a model trained on them.
-- **Vision track:** small-object detection on VisDrone, tiled inference, pruning, ONNX and TensorRT FP16/INT8 on an RTX 4060 Ti.
-- **Metrology track:** camera calibration and sub-pixel edge measurement, checked against synthetic renders with exact ground truth.
+The ESP32-S3 board has not arrived, so latency, power and esp-nn's S3 assembly kernels are not yet measured on it. After that comes live input from an MPU6050, with its own recordings and a model trained on them.
 
 ## Licence
 

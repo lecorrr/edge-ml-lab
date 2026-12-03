@@ -1,8 +1,8 @@
-"""Anomalies injected into normal recordings, for choosing models without SKAB's labels.
+"""Synthetic data: anomaly episodes for model selection and golden inputs for the firmware.
 
-SKAB has no validation split, and every labelled row belongs to the leaderboard's test set.
-Choosing a model or a distillation weight on those labels would make the final score optimistic,
-so choices are made on these synthetic episodes and SKAB's labels are used once, at the end.
+Models are chosen on injected anomalies so that SKAB's labels are only used for the final score.
+Golden data is generated rather than taken from SKAB, whose GPL-3.0 licence would otherwise
+apply to the firmware.
 """
 
 from __future__ import annotations
@@ -22,11 +22,11 @@ from edgeml.sensors.contracts import (
 
 
 class Kind(StrEnum):
-    SPIKES = "spikes"  # isolated outliers, like a loose connector
-    LEVEL_SHIFT = "level_shift"  # a step change, like a closed valve
-    DRIFT = "drift"  # a slow ramp, like a heating bearing
-    NOISE_BURST = "noise_burst"  # more variance, like an imbalanced rotor
-    STUCK = "stuck"  # a frozen reading, like a failed sensor
+    SPIKES = "spikes"
+    LEVEL_SHIFT = "level_shift"
+    DRIFT = "drift"
+    NOISE_BURST = "noise_burst"
+    STUCK = "stuck"
 
 
 @dataclass(frozen=True)
@@ -39,7 +39,7 @@ class Injection:
 
 
 def inject(rows: FloatArray, injection: Injection, rng: np.random.Generator) -> Experiment:
-    """A copy of `rows` with one anomaly applied, labelled over its whole extent."""
+    """A copy of `rows` with one anomaly applied and labelled over its whole extent."""
     n, channels = rows.shape
     end = injection.start + injection.length
     if not 0 <= injection.channel < channels:
@@ -54,7 +54,7 @@ def inject(rows: FloatArray, injection: Injection, rng: np.random.Generator) -> 
     match injection.kind:
         case Kind.SPIKES:
             hits = rng.random(injection.length) < 0.2
-            hits[0] = True  # at least one spike, or the label would describe nothing
+            hits[0] = True  # at least one spike inside the labelled segment
             channel[segment] += np.where(hits, size, 0.0).astype(np.float32)
         case Kind.LEVEL_SHIFT:
             channel[segment] += size
@@ -73,11 +73,7 @@ def inject(rows: FloatArray, injection: Injection, rng: np.random.Generator) -> 
 def episodes(
     normal: FloatArray, rng: np.random.Generator, count: int = 25, length: int = 1000
 ) -> list[Experiment]:
-    """Cut `count` episodes from a normal recording and put one anomaly in each.
-
-    Each episode is shaped like a SKAB experiment: 400 clean calibration rows, then scored rows
-    whose anomaly covers 30-50% of them, about SKAB's own share.
-    """
+    """Episodes shaped like SKAB experiments: 400 clean rows, then 30-50% anomalous scored rows."""
     if normal.shape[0] < length:
         raise SensorsError(f"{normal.shape[0]} normal rows cannot fill an episode of {length}")
     kinds = list(Kind)
@@ -99,11 +95,7 @@ def episodes(
 
 
 def golden_windows(channels: int, count: int = 6, seed: int = 7) -> FloatArray:
-    """Standardised test windows for the firmware, from a seeded signal, not from SKAB (GPL-3.0).
-
-    The second half carry a spike on channel 0 and a step on channel 1, so the golden outputs
-    cover quiet and alarming inputs alike.
-    """
+    """Standardised test windows; the second half carries a spike and a step."""
     if channels < 2 or count < 2:
         raise SensorsError("golden windows need at least 2 channels and 2 windows")
     rng = np.random.default_rng(seed)
@@ -116,11 +108,7 @@ def golden_windows(channels: int, count: int = 6, seed: int = 7) -> FloatArray:
 
 
 def golden_stream(channels: int, rows: int = 700, seed: int = 11) -> Experiment:
-    """A raw recording for the firmware's streaming check, from a seeded signal, not from SKAB.
-
-    Channels get different offsets and scales, as real sensors do, so the device's own
-    standardisation is exercised; a level shift on channel 0 in the scored part makes alarms.
-    """
+    """A raw recording with per-channel offsets and scales and a level shift in the scored part."""
     if channels < 1 or rows < CALIBRATION_ROWS + 3 * WINDOW:
         raise SensorsError(
             f"a golden stream needs a channel and {CALIBRATION_ROWS + 3 * WINDOW} rows"

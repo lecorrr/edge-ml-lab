@@ -1,4 +1,4 @@
-// The replay check on this computer: the board's code path with the host's clock.
+// The board's boot checks, run on this computer.
 #include <chrono>
 #include <cstdint>
 

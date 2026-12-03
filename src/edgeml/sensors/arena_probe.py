@@ -1,8 +1,7 @@
-"""One tensor-arena probe, run in a child process by `runtimes.minimal_arena_bytes`.
+"""Run a model once in a given tensor arena; exit 0 if it fits.
 
-TFLite Micro can crash the whole process (SIGSEGV), not only report an error, when its arena is
-too small: it does on the channel-pruned student at some sizes. So every probe runs in its own
-process, and any exit other than 0, a signal included, means "does not fit".
+Runs in a child process of `runtimes.minimal_arena_bytes` because TFLite Micro can crash
+(SIGSEGV) rather than fail cleanly when the arena is too small.
 
 Usage: python -I -m edgeml.sensors.arena_probe MODEL_PATH ARENA_BYTES
 """
@@ -19,7 +18,7 @@ EXIT_USAGE = 2
 
 
 def allocate_and_run(model: bytes, arena_bytes: int) -> None:
-    """Allocate the model in `arena_bytes` and run one all-zero input; raises if refused."""
+    """Allocate the model and run one all-zero input; raises if TFLite Micro refuses."""
     from tflite_micro.python.tflite_micro import runtime
 
     interpreter = runtime.Interpreter.from_bytes(model, arena_size=arena_bytes)

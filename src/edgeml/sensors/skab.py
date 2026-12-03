@@ -1,7 +1,7 @@
 """SKAB (Skoltech Anomaly Benchmark): download at a pinned commit, verify, parse.
 
-SKAB is GPL-3.0, so this repository never ships its data: it is fetched into data/ and accepted
-only if every file matches the SHA-256 recorded in skab_manifest.json.
+SKAB is GPL-3.0, so its data is never committed: it is fetched at run time and accepted only if
+every file matches the SHA-256 in skab_manifest.json.
 """
 
 from __future__ import annotations
@@ -19,7 +19,13 @@ from pathlib import Path, PurePosixPath
 
 import numpy as np
 
-from edgeml.sensors.contracts import SKAB_CHANNELS, Experiment, FloatArray, SensorsError
+from edgeml.sensors.contracts import (
+    SKAB_CHANNELS,
+    Experiment,
+    FloatArray,
+    LabelArray,
+    SensorsError,
+)
 
 LABEL_COLUMNS = ("anomaly", "changepoint")
 NORMAL_FILE = "data/anomaly-free/anomaly-free.csv"
@@ -29,7 +35,7 @@ DOWNLOAD_TIMEOUT_S = 120
 @dataclass(frozen=True)
 class Manifest:
     commit: str
-    files: dict[str, str]  # path inside the SKAB repository -> SHA-256
+    files: dict[str, str]  # path in the SKAB repository -> SHA-256
 
     @classmethod
     def bundled(cls) -> Manifest:
@@ -45,7 +51,7 @@ class Manifest:
 @dataclass(frozen=True)
 class Dataset:
     experiments: list[Experiment]
-    normal: FloatArray  # the anomaly-free recording, rows in SKAB_CHANNELS order
+    normal: FloatArray  # the anomaly-free recording
 
 
 def verify(root: Path, manifest: Manifest) -> None:
@@ -88,22 +94,25 @@ def _copy_from_clone(clone: Path, target: Path, manifest: Manifest) -> None:
 def _download(url: str) -> bytes:
     if not url.startswith("https://"):
         raise SensorsError(f"refusing to download over anything but HTTPS: {url}")
-    with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response:  # noqa: S310 (scheme checked above)
+    with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response:  # noqa: S310
         data: bytes = response.read()
     return data
 
 
 def _extract_archive(archive: bytes, target: Path, manifest: Manifest) -> None:
-    """Extract only the manifest's files; any other member, including a path escape, is ignored."""
+    """Extract only the manifest's files; every other member, path escapes included, is skipped."""
     with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
         for member in zipped.namelist():
-            inner = PurePosixPath(
-                *PurePosixPath(member).parts[1:]
-            ).as_posix()  # drop SKAB-<commit>/
+            inner = _without_top_folder(member)
             if inner in manifest.files:
                 out = target / inner
                 out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_bytes(zipped.read(member))
+
+
+def _without_top_folder(member: str) -> str:
+    """'SKAB-<commit>/data/valve1/0.csv' -> 'data/valve1/0.csv'."""
+    return PurePosixPath(*PurePosixPath(member).parts[1:]).as_posix()
 
 
 def load(root: Path, manifest: Manifest | None = None) -> Dataset:
@@ -132,7 +141,7 @@ def _experiment_order(name: str) -> tuple[str, int]:
     return path.parent.name, int(path.stem) if path.stem.isdigit() else -1
 
 
-def _read(path: Path, labelled: bool) -> tuple[FloatArray, np.ndarray]:
+def _read(path: Path, labelled: bool) -> tuple[FloatArray, LabelArray]:
     expected = ["datetime", *SKAB_CHANNELS, *(LABEL_COLUMNS if labelled else ())]
     with path.open(newline="") as handle:
         reader = csv.reader(handle, delimiter=";")

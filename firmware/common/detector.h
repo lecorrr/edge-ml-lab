@@ -1,10 +1,6 @@
-// The device side of the sensors model: standardise, window, quantise, run, score.
-//
-// Every step mirrors the Python package (preprocess.py, contracts.py, scoring.py,
-// evaluate.score_stream), including where numpy computes in double. The replay check
-// (replay.h) holds the two together on golden data from the export.
-//
-// No ESP-IDF headers here: this file builds for the ESP32-S3 and for the host test alike.
+// Streaming anomaly detector: standardise, window, quantise, run the model, score.
+// Each step mirrors the Python package, down to where numpy computes in double; the replay
+// check (replay.h) compares the two on golden data. Portable: no ESP-IDF headers.
 #pragma once
 
 #include <cstdint>
@@ -28,18 +24,17 @@ struct QuantParams {
 constexpr QuantParams kInputQuant = {MODEL_INPUT_SCALE, MODEL_INPUT_ZERO_POINT};
 constexpr QuantParams kOutputQuant = {MODEL_OUTPUT_SCALE, MODEL_OUTPUT_ZERO_POINT};
 
-// Float to int8 as contracts.quantize: divide in double, round half away from zero with
-// floor(|x| + 0.5), add the zero point, saturate to -128..127.
+// As contracts.quantize: divide in double, round half away from zero, saturate.
 int8_t Quantize(float value, QuantParams params);
 
-// int8 to float as contracts.dequantize: (q - zero_point) * scale in float.
+// As contracts.dequantize.
 float Dequantize(int8_t value, QuantParams params);
 
 // numpy.quantile(values, q) with its default "linear" method. Sorts `values` in place.
 double Quantile(double* values, int count, double q);
 
-// Per channel: population mean and standard deviation computed in double and kept as float,
-// like preprocess.Standardizer. A channel with (almost) no variance gets scale 1.
+// As preprocess.Standardizer: per-channel population statistics, computed in double and kept
+// as float.
 class Standardizer {
  public:
   // `rows` holds row_count samples of kChannels values, row after row.
@@ -52,9 +47,8 @@ class Standardizer {
   float scale_[kChannels] = {};
 };
 
-// SKAB's window rule, streaming: a row is anomalous once the kWindow - 1 windows before it all
-// alarm (scoring.window_rule). A stream can decide that only when the last of those windows
-// arrives, so Push returns true about kWindow samples after the row it is about.
+// scoring.window_rule as a stream: true once kWindow - 1 windows in a row alarm, which is
+// about kWindow samples after the row the verdict is about.
 class WindowRule {
  public:
   bool Push(bool alarm) {
@@ -71,7 +65,6 @@ enum class Status { kOk, kModelMismatch, kInvokeFailed };
 
 const char* StatusName(Status status);
 
-// What one new sample produced.
 struct Step {
   bool scored = false;    // a full window of scored samples was evaluated
   double residual = 0.0;  // that window's residual
@@ -79,10 +72,9 @@ struct Step {
   bool anomaly = false;   // kWindow - 1 alarming windows in a row: SKAB's window rule
 };
 
-// Streaming detector. The first kCalibrationRows samples fit the standardiser and the alarm
-// threshold, as a device calibrates on site; from then on each sample completes one window,
-// scored at once. About 17 KB with the default model: keep it in static storage, not on a
-// task's stack.
+// The first kCalibrationRows samples fit the standardiser and the alarm threshold, as a
+// device calibrates on site; after that every sample completes one scored window.
+// About 17 KB with the default model: keep it in static storage, not on a task's stack.
 class Detector {
  public:
   // `interpreter` must have allocated its tensors; the detector uses it, does not own it.
@@ -91,14 +83,13 @@ class Detector {
   // Forgets every sample; the next kCalibrationRows samples calibrate again.
   void Reset();
 
-  // Feeds one sample of kChannels raw values.
+  // `sample` holds kChannels raw values.
   Status Push(const float* sample, Step* step);
 
-  // Mean absolute error over time, summed over channels, between a standardised window
-  // (kWindow rows of kChannels) and the model's reconstruction of it. Computed in double.
+  // As scoring.residuals, for one standardised window of kWindowValues values.
   Status Residual(const float* window, double* residual);
 
-  // The model's int8 output for one standardised window (kWindowValues values).
+  // The model's int8 output for one standardised window.
   Status Reconstruct(const float* window, const int8_t** output);
 
   bool calibrated() const { return calibrated_; }

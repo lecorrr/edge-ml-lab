@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Puts esp-tflite-micro, at the version the firmware pins, into DEST for the host build.
-# The version comes from firmware/esp32s3/main/idf_component.yml; the commit below checks it.
+# Clones esp-tflite-micro at the version idf_component.yml pins into DEST, checking its commit.
 set -euo pipefail
 
 dest="${1:?usage: fetch_tflm.sh DEST}"

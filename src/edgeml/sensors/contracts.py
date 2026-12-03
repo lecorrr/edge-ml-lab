@@ -1,9 +1,4 @@
-"""Types and conventions shared by the sensors track. No TensorFlow here.
-
-Windows are float32 arrays shaped (count, WINDOW, channels) in SKAB_CHANNELS order. An int8 model
-sees them through `quantize`, which rounds half away from zero in double with the same formula
-as the firmware's `Quantize`; NumPy's own `round` goes to even and would disagree on every half.
-"""
+"""Types and constants shared by the sensors package. No TensorFlow here."""
 
 from __future__ import annotations
 
@@ -29,19 +24,17 @@ SKAB_CHANNELS: tuple[str, ...] = (
     "Volume Flow RateRMS",
 )
 
-# SKAB's protocol: each experiment's first 400 rows train (or calibrate), the rest is scored.
-CALIBRATION_ROWS = 400
-# SKAB's N_STEPS: one window is 60 consecutive rows, about a minute at 1 Hz.
-WINDOW = 60
+CALIBRATION_ROWS = 400  # SKAB: an experiment's first 400 rows train or calibrate
+WINDOW = 60  # SKAB's N_STEPS
 
 
 class SensorsError(Exception):
-    """Base error of the sensors track."""
+    """Base error of the sensors package."""
 
 
 @dataclass(frozen=True)
 class Experiment:
-    """One recording: rows of sensor values and a 0/1 anomaly label per row."""
+    """One recording: sensor rows and a 0/1 anomaly label per row."""
 
     name: str
     group: str
@@ -79,8 +72,6 @@ class Experiment:
 
 
 class Reconstructor(Protocol):
-    """Anything that maps windows to their reconstruction: a Keras model, a TFLite file, TFLM."""
-
     @property
     def name(self) -> str: ...
 
@@ -102,9 +93,10 @@ class QuantParams:
 
 
 def quantize(values: FloatArray, params: QuantParams) -> Int8Array:
-    """Float to int8: divide in double, round half away from zero, saturate at the int8 range.
+    """Divide in float64, round half away from zero, saturate to int8.
 
-    firmware/common/detector.cc `Quantize` repeats this formula operation by operation.
+    `Quantize` in firmware/common/detector.cc uses the same formula. NumPy's round() rounds half
+    to even and would disagree on exact halves.
     """
     scaled = np.asarray(values, dtype=np.float64) / params.scale
     rounded = np.sign(scaled) * np.floor(np.abs(scaled) + 0.5)
@@ -125,10 +117,10 @@ class Stage(StrEnum):
 
 @dataclass(frozen=True)
 class ResultRow:
-    """One trained or converted model, as the study recorded it.
+    """A trained or converted model as the study records it.
 
-    `selection_f1` is measured on synthetic episodes and chose between models; `test` is the
-    evaluation on SKAB's labelled rows, which chose nothing.
+    `selection_f1` is measured on synthetic episodes and decides between models; `test` is the
+    score on SKAB's labels.
     """
 
     name: str

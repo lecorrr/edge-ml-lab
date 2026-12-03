@@ -1,11 +1,7 @@
-"""Making the student smaller and integer-only, and saying what each step buys on a microcontroller.
+"""Compression of the student: PTQ, QAT, magnitude pruning and channel pruning.
 
-- PTQ: convert a float model to full int8 with a representative dataset; no retraining.
-- QAT: retrain with fake quantisation in the graph, so the weights adapt to int8 before conversion.
-- Magnitude pruning: zero the smallest weights. The file compresses better, but TFLite Micro
-  multiplies by every zero, so RAM and latency stay the same.
-- Structured pruning: drop whole channels with the smallest L1 norm, then fine-tune. A narrower
-  network, so fewer multiply-accumulates, a smaller arena and a faster invoke.
+Magnitude pruning only shrinks the compressed file: TFLite Micro still multiplies by every zero.
+Channel pruning makes the network narrower, which cuts MACs and the tensor arena.
 """
 
 from __future__ import annotations
@@ -48,10 +44,6 @@ def to_int8_tflite(model: Any, calibration: FloatArray) -> bytes:
     return bytes(converter.convert())
 
 
-def to_float_tflite(model: Any) -> bytes:
-    return bytes(tf.lite.TFLiteConverter.from_keras_model(model).convert())
-
-
 def quantization_aware(
     model: Any, train: FloatArray, validation: FloatArray, settings: FitSettings
 ) -> Any:
@@ -69,8 +61,7 @@ def magnitude_pruned(
 
     if not 0 < sparsity < 1:
         raise SensorsError(f"sparsity must be between 0 and 1, got {sparsity}")
-    # The mask is recomputed every step: with a sparser schedule a short fine-tune ends before
-    # the first update and nothing is pruned at all.
+    # frequency=1: with the default schedule a short fine-tune ends before the first mask update.
     schedule = tfmot.sparsity.keras.ConstantSparsity(sparsity, begin_step=0, frequency=1)
     pruned = tfmot.sparsity.keras.prune_low_magnitude(model, pruning_schedule=schedule)
     pruning_step = FitExtras(callbacks=(tfmot.sparsity.keras.UpdatePruningStep(),))
@@ -84,12 +75,9 @@ def _conv_layers(model: Any) -> list[Any]:
 
 
 def channel_pruned(model: Any, keep: tuple[int, int]) -> Any:
-    """A narrower student holding the strongest channels of `model`, before fine-tuning.
+    """A narrower student keeping the output channels with the largest L1 norm (before fine-tuning).
 
-    The student's convolutions are conv(wide) -> conv(narrow) -> deconv(narrow) -> deconv(wide)
-    -> conv(channels). Each hidden layer keeps its `keep` output channels with the largest L1
-    norm, and the next layer keeps the matching input slices. Conv2D kernels are
-    (h, w, in, out); Conv2DTranspose kernels are (h, w, out, in).
+    Kernel layouts: Conv2D (h, w, in, out), Conv2DTranspose (h, w, out, in).
     """
     convs = _conv_layers(model)
     if len(convs) != 5:
@@ -124,7 +112,7 @@ def channel_pruned(model: Any, keep: tuple[int, int]) -> Any:
 
 
 def multiply_accumulates(model: Any) -> int:
-    """MACs per window, counted from the convolution shapes."""
+    """MACs per window of the model's convolutions."""
     total = 0
     for layer in _conv_layers(model):
         kh, kw = layer.kernel_size

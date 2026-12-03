@@ -1,8 +1,6 @@
-// The replay check: golden data from the Python export, run through the device's detector.
-//
-// It passes only if every int8 output is byte for byte what TFLite Micro gave in Python, and
-// the threshold, residuals and alarms of the golden stream match the Python detector's.
-// The same code runs on the ESP32-S3, in QEMU and in the host test.
+// The replay check: the export's golden data through the device's detector. It passes only if
+// every int8 output matches Python byte for byte and the golden stream's threshold, residuals
+// and alarms match. Runs on the board, in QEMU and on the host.
 #pragma once
 
 #include <cstdint>
@@ -30,13 +28,12 @@ struct ReplayReport {
 // Relative tolerance for values computed in double on both sides.
 constexpr double kDoubleTolerance = 1e-9;
 
-// `yield`, if not nullptr, is called every few dozen samples so other tasks can run.
+// `yield`, if not nullptr, lets other tasks run every few dozen samples.
 ReplayReport RunReplay(Detector* detector, void (*yield)());
 
 void PrintReport(const ReplayReport& report);
 
-// Mean microseconds per window (quantise and invoke) over `runs` runs of the first golden
-// window. `now_us` is the platform's clock: esp_timer_get_time on the board, std::chrono here.
+// Mean microseconds to quantise and invoke the first golden window, over `runs` runs.
 double MeanInferenceMicros(Detector* detector, int runs, int64_t (*now_us)());
 
 }  // namespace edgeml

@@ -1,3 +1,5 @@
-"""edge-ml-lab: models trained, compressed and measured for edge hardware."""
+"""edge-ml-lab: sensor anomaly detection, trained in Python and deployed to an ESP32-S3."""
 
-__version__ = "0.1.0"
+from importlib.metadata import version
+
+__version__ = version("edgeml")

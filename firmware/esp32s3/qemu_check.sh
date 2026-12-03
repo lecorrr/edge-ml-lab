@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Builds the QEMU variant of the firmware, boots it in Espressif's QEMU and fails unless the
-# replay check passes. Run in an ESP-IDF environment (. "$IDF_PATH/export.sh") with QEMU
-# installed: python "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa
+# Builds the QEMU variant, boots it and fails unless the replay check passes.
+# Needs ESP-IDF's environment and its QEMU: python "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 

@@ -1,4 +1,4 @@
-// ESP32-S3 entry point: boot checks now; live sensing when the board and its sensor arrive.
+// ESP32-S3 entry point: the boot checks.
 #include <cstdint>
 #include <cstdio>
 
@@ -12,7 +12,7 @@
 namespace {
 
 alignas(16) uint8_t g_arena[MODEL_ARENA_BYTES];
-edgeml::Detector g_detector;  // about 17 KB: static storage, not the main task's stack
+edgeml::Detector g_detector;
 
 int64_t NowMicros() { return esp_timer_get_time(); }
 

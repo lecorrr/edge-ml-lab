@@ -1,9 +1,4 @@
-"""Scores any Reconstructor on SKAB's protocol, experiment by experiment.
-
-Per experiment: fit the standardiser and the alarm threshold on the first 400 rows, score the
-rest. A model retrained per experiment (SKAB's baselines) and one model shared by all of them
-(ours, as a device would ship it) go through the same function.
-"""
+"""SKAB's protocol for any Reconstructor: calibrate on the first rows, score the rest."""
 
 from __future__ import annotations
 
@@ -52,8 +47,7 @@ class Evaluation:
 
 @dataclass(frozen=True)
 class StreamScores:
-    """What a device computes on one recording: its threshold, then per scored window the
-    residual and whether it alarms. The firmware's replay check compares against these."""
+    """The threshold of one recording, and the residual and alarm of each scored window."""
 
     threshold: float
     residuals: npt.NDArray[np.float64]
@@ -90,7 +84,7 @@ def evaluate(
     rng: np.random.Generator,
     window: int = WINDOW,
 ) -> Evaluation:
-    """`reconstructor_for` returns the same model for every experiment, or trains one per call."""
+    """Score every experiment; `reconstructor_for` may share one model or train one per call."""
     if not experiments:
         raise SensorsError("no experiments to evaluate")
     results = []

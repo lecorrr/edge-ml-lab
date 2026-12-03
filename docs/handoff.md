@@ -1,4 +1,4 @@
-# Handing the sensors model to firmware
+# Handing the model to the firmware
 
 What the embedded side receives from `edgeml sensors export`, what it can rely on, and how each promise is checked. Nothing here is copied by hand: every number comes from the generated files.
 

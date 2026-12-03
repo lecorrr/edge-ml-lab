@@ -1,8 +1,7 @@
-"""Keras, LiteRT and TFLite Micro behind one Reconstructor interface.
+"""Keras, LiteRT and TFLite Micro behind the Reconstructor interface.
 
-LiteRT is the TFLite interpreter a Linux board runs; TFLite Micro is the one the ESP32-S3 firmware
-links, here through its Python wrapper running the same C++ kernels on the host. An int8 model
-must give the same int8 output in both, byte for byte (`int8_parity`).
+LiteRT is the interpreter a Linux board runs; TFLite Micro is the one the firmware links, used
+here through its Python wrapper with the same C++ kernels.
 """
 
 from __future__ import annotations
@@ -10,6 +9,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -34,7 +34,7 @@ PROBE_TIMEOUT_S = 60
 class KerasReconstructor:
     model: Any
     batch_size: int = 1024
-    # SKAB's Conv-AE predicts one series and compares it with every channel; broadcast like it does.
+    # SKAB's Conv-AE predicts one series and compares it with every channel.
     broadcast_single_channel: bool = False
 
     @property
@@ -42,7 +42,7 @@ class KerasReconstructor:
         return f"keras:{self.model.name}"
 
     def reconstruct(self, windows: FloatArray) -> FloatArray:
-        # Fixed-size batches: model.predict on arrays of varying length retraces the graph.
+        # Fixed-size batches: predicting on arrays of varying length retraces the graph.
         parts = []
         for start in range(0, len(windows), self.batch_size):
             batch = windows[start : start + self.batch_size]
@@ -64,10 +64,10 @@ def _quant(details: dict[str, Any]) -> QuantParams | None:
 
 @dataclass
 class LiteRTReconstructor:
-    """LiteRT with its reference kernels by default: those match TFLite Micro byte for byte.
+    """LiteRT with reference kernels by default, which match TFLite Micro byte for byte.
 
-    With `reference_kernels=False` LiteRT uses XNNPACK, as a Linux board would; its int8
-    convolutions round differently and can differ by one step from the microcontroller.
+    `reference_kernels=False` selects XNNPACK, as a Linux board would use; its int8 outputs can
+    differ from the microcontroller's by one step.
     """
 
     model: bytes
@@ -96,6 +96,19 @@ class LiteRTReconstructor:
     @property
     def output_quant(self) -> QuantParams | None:
         return _quant(self._interpreter.get_output_details()[0])
+
+    @property
+    def input_shape(self) -> tuple[int, ...]:
+        return tuple(int(n) for n in self._interpreter.get_input_details()[0]["shape"])
+
+    @property
+    def output_shape(self) -> tuple[int, ...]:
+        return tuple(int(n) for n in self._interpreter.get_output_details()[0]["shape"])
+
+    @property
+    def op_names(self) -> tuple[str, ...]:
+        """The model's distinct builtin ops, sorted."""
+        return tuple(sorted({op["op_name"] for op in self._interpreter._get_ops_details()}))
 
     def _invoke(self, window: np.ndarray) -> np.ndarray:
         interpreter = self._interpreter
@@ -149,8 +162,8 @@ def _run_each(
     windows: FloatArray,
     input_quant: QuantParams | None,
     output_quant: QuantParams | None,
-    run_int8: Any,
-    run_float: Any,
+    run_int8: Callable[[Int8Array], Int8Array],
+    run_float: Callable[[FloatArray], FloatArray] | None,
 ) -> FloatArray:
     if input_quant is None or output_quant is None:
         if run_float is None:
@@ -164,7 +177,7 @@ def _run_each(
 def int8_parity(
     model: bytes, windows: FloatArray, arena_bytes: int, reference_kernels: bool = True
 ) -> int:
-    """Run every window through LiteRT and TFLite Micro; return how many outputs differed."""
+    """How many windows give a different int8 output in LiteRT than in TFLite Micro."""
     litert = LiteRTReconstructor(model, reference_kernels=reference_kernels)
     tflm = TFLMReconstructor(model, arena_bytes=arena_bytes)
     if litert.input_quant is None:
@@ -177,15 +190,15 @@ def int8_parity(
 
 
 def _probe(model_path: Path, arena_bytes: int) -> subprocess.CompletedProcess[str]:
-    """Allocate and run the model in a child process: a too-small arena can crash TFLite Micro."""
+    """Run the model in a child process: a too-small arena can crash TFLite Micro."""
     command = [sys.executable, "-I", "-m", PROBE_MODULE, str(model_path), str(arena_bytes)]
-    return subprocess.run(  # noqa: S603 (fixed arguments: this interpreter and our own module)
+    return subprocess.run(  # noqa: S603
         command, capture_output=True, text=True, timeout=PROBE_TIMEOUT_S, check=False
     )
 
 
 def minimal_arena_bytes(model: bytes, upper: int = DEFAULT_ARENA_BYTES) -> int:
-    """The smallest tensor arena, to 16 bytes, in which TFLite Micro allocates and runs it."""
+    """The smallest tensor arena, to 16 bytes, in which TFLite Micro can run the model."""
     with tempfile.TemporaryDirectory() as scratch:
         model_path = Path(scratch) / "model.tflite"
         model_path.write_bytes(model)

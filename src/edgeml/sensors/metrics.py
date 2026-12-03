@@ -1,9 +1,4 @@
-"""SKAB's binary metrics, pooled over experiments, with a bootstrap over experiments.
-
-SKAB sums the confusion matrices of all experiments and reports
-F1 = TP / (TP + (FN + FP) / 2), FAR = FP / (FP + TN) and MAR = FN / (FN + TP), in percent.
-Rows inside one experiment are not independent, so intervals resample whole experiments.
-"""
+"""SKAB's pooled F1, FAR and MAR, with bootstrap intervals over experiments."""
 
 from __future__ import annotations
 
@@ -41,6 +36,7 @@ class Confusion:
 
     @property
     def f1(self) -> float:
+        """SKAB's definition: TP / (TP + (FN + FP) / 2)."""
         denominator = self.tp + (self.fn + self.fp) / 2
         if denominator == 0:
             raise SensorsError("F1 is undefined with no labelled and no predicted anomalies")
@@ -48,14 +44,14 @@ class Confusion:
 
     @property
     def far(self) -> float:
-        """False alarm rate, percent of normal rows flagged."""
+        """False alarm rate, in percent."""
         if self.fp + self.tn == 0:
             raise SensorsError("FAR is undefined without normal rows")
         return 100 * self.fp / (self.fp + self.tn)
 
     @property
     def mar(self) -> float:
-        """Missing alarm rate, percent of anomalous rows not flagged."""
+        """Missed alarm rate, in percent."""
         if self.fn + self.tp == 0:
             raise SensorsError("MAR is undefined without anomalous rows")
         return 100 * self.fn / (self.fn + self.tp)
@@ -77,7 +73,10 @@ def bootstrap_interval(
     samples: int = 2000,
     level: float = 0.95,
 ) -> tuple[float, float]:
-    """Percentile interval of a pooled metric, resampling whole experiments with replacement."""
+    """Percentile interval of a pooled metric, resampling whole experiments.
+
+    Rows within an experiment are not independent, so experiments are the resampling unit.
+    """
     if len(confusions) < 2:
         raise SensorsError("a bootstrap over experiments needs at least two experiments")
     if not 0 < level < 1:
@@ -88,7 +87,7 @@ def bootstrap_interval(
         try:
             values.append(metric(pooled([confusions[i] for i in picked])))
         except SensorsError:
-            continue  # a resample with no anomalies at all has no F1; it carries no information
+            continue  # a resample without anomalies has no F1
     if not values:
         raise SensorsError("no resample produced a defined metric")
     tail = (1 - level) / 2 * 100

@@ -1,9 +1,5 @@
-"""Run records: a weights file without its record is not a result.
-
-Each run gets a directory under runs/ with record.json: the git commit (and whether the tree had
-uncommitted changes), the full configuration, the seed, library versions, the machine, and once
-finished the metrics and the artifacts it wrote.
-"""
+"""Run records: one directory per run, with record.json holding the git commit, configuration,
+library versions and machine, and once finished, the metrics and artifacts."""
 
 from __future__ import annotations
 
@@ -18,7 +14,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-# git runs where this file lives, not in the working directory: the record names this code's commit.
+# Ask git about the package's own checkout, whatever the working directory is.
 SOURCE_DIR = Path(__file__).resolve().parent
 
 TRACKED_PACKAGES = (
@@ -95,7 +91,7 @@ def _git(*args: str) -> str:
     git = shutil.which("git")
     if git is None:
         raise OSError("git is not installed")
-    out = subprocess.run(  # noqa: S603 (fixed arguments, no shell)
+    out = subprocess.run(  # noqa: S603
         [git, *args], cwd=SOURCE_DIR, capture_output=True, text=True, check=True, timeout=10
     )
     return out.stdout.strip()

@@ -1,4 +1,4 @@
-"""The NumPy core of the sensors track: preprocessing, scoring, metrics, quantisation."""
+"""The NumPy core of the sensors package: preprocessing, scoring, metrics, quantisation."""
 
 from __future__ import annotations
 

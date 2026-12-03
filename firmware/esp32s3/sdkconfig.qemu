@@ -1,7 +1,6 @@
-# Layered over sdkconfig.defaults for the QEMU run in CI (firmware/esp32s3/qemu_check.sh).
+# Layered over sdkconfig.defaults by qemu_check.sh.
 CONFIG_EDGEML_QEMU=y
-# esp-nn's portable C kernels: the S3 assembly kernels are checked on the board instead, by the
-# same replay check. Both are bit-exact with TFLite Micro's reference kernels by design.
+# esp-nn's portable C kernels; the board runs its S3 assembly kernels through the same replay.
 CONFIG_NN_ANSI_C=y
-# Emulated inference is slow enough to starve the idle task for minutes; that is not a fault.
+# Emulated inference starves the idle task for minutes; that is not a fault.
 CONFIG_ESP_TASK_WDT_INIT=n

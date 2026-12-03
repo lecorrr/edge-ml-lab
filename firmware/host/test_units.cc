@@ -1,5 +1,5 @@
-// Unit checks of the detector's arithmetic against values the Python package computed.
-// Exact equality is the point: each function copies numpy's formula, operation by operation.
+// The detector's arithmetic against values the Python package computed. Equality is exact:
+// each function copies numpy's formula operation by operation.
 #include <cstdio>
 
 #include "detector.h"

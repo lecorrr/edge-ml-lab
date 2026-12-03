@@ -1,4 +1,4 @@
-# The board build: any ESP32-S3 module. Values not set here are ESP-IDF's defaults.
+# Any ESP32-S3 module.
 CONFIG_IDF_TARGET="esp32s3"
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y

@@ -9,12 +9,11 @@ namespace edgeml {
 
 namespace {
 
-// Row `row` of a row-major buffer of kChannels-wide samples.
 float* RowStart(float* rows, int row) {
   return rows + static_cast<std::ptrdiff_t>(row) * kChannels;
 }
 
-// preprocess.py: scikit-learn treats a scale below 10 double epsilons as zero variance.
+// preprocess.py: scikit-learn treats a smaller deviation as zero variance and uses scale 1.
 constexpr double kZeroVariance = 10 * 2.220446049250313e-16;
 
 bool HasShape(const TfLiteTensor* tensor) {
@@ -45,7 +44,7 @@ float Dequantize(int8_t value, QuantParams params) {
 
 double Quantile(double* values, int count, double q) {
   std::sort(values, values + count);
-  // numpy's "linear" method: position (n - 1) * q, then its two-sided lerp.
+  // numpy's "linear" method, including its two-sided lerp.
   const double position = static_cast<double>(count - 1) * q;
   const int below = static_cast<int>(std::floor(position));
   const int above = std::min(below + 1, count - 1);
@@ -133,7 +132,6 @@ Status Detector::Residual(const float* window, double* residual) {
   if (status != Status::kOk) {
     return status;
   }
-  // scoring.residuals: mean over time of |x - x_hat| per channel, then the sum over channels.
   double total = 0.0;
   for (int c = 0; c < kChannels; ++c) {
     double sum = 0.0;
@@ -159,7 +157,6 @@ Status Detector::Calibrate() {
       return status;
     }
   }
-  // scoring.upper_control_limit: the 0.999 quantile of the calibration residuals, times 4/3.
   threshold_ =
       Quantile(calibration_residuals_, kCalibrationWindows, MODEL_UCL_QUANTILE) * MODEL_UCL_FACTOR;
   calibrated_ = true;
@@ -173,7 +170,6 @@ Status Detector::Push(const float* sample, Step* step) {
     ++calibration_seen_;
     return calibration_seen_ == kCalibrationRows ? Calibrate() : Status::kOk;
   }
-  // Slide the window by one sample: drop the oldest row, standardise the new one into the last.
   std::memmove(recent_, recent_ + kChannels, sizeof(float) * (kWindowValues - kChannels));
   standardizer_.Apply(sample, recent_ + kWindowValues - kChannels);
   scored_seen_ = std::min(scored_seen_ + 1, kWindow);

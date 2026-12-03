@@ -1,20 +1,18 @@
 # Architecture
 
-One repository, three model tracks and one firmware, sharing a pipeline: data with a manifest, training with a run record, compression, export, and measurement on the target.
+A Python package trains, compresses and exports the model; the firmware runs it. They meet only in the files `export.py` writes ([`docs/handoff.md`](docs/handoff.md)).
 
-| Track | Framework | Targets | Status |
+| Part | Stack | Runs on | Status |
 |---|---|---|---|
-| `sensors` | TensorFlow / Keras, TFLite, TFLite Micro | ESP32-S3 (TFLM + ESP-NN), any Cortex-M via the same model | built |
-| `vision` | PyTorch / Ultralytics, ONNX Runtime, TensorRT | desktop GPU (RTX 4060 Ti) | planned |
-| `metrology` | OpenCV, NumPy | any CPU | planned |
-| `firmware/esp32s3` | ESP-IDF, C++, TFLite Micro | ESP32-S3; QEMU and the host in CI | built; on-board measurements pending |
+| `src/edgeml` | Python 3.12, TensorFlow / Keras 2, LiteRT, TFLite Micro | any CPU | built |
+| `firmware` | C++17, ESP-IDF 5.5, TFLite Micro, esp-nn | ESP32-S3; QEMU and the host in CI | built; on-board measurements pending |
 
 ## Layout
 
 ```
 src/edgeml/
   runs.py              run records: commit, config, seed, versions, metrics, artifacts
-  cli.py               entry point; parses arguments and wires modules, holds no logic
+  cli.py               entry point: parses arguments, wires modules, saves results
   sensors/
     contracts.py       shared types, channel order, int8 rounding, the result record
     preprocess.py      core: standardisation and windows (the one preprocessing path)
@@ -32,7 +30,7 @@ src/edgeml/
     runtimes.py        adapter: Keras, LiteRT and TFLite Micro behind one Reconstructor
     arena_probe.py     adapter: one TFLite Micro arena probe, run in a child process
     export.py          adapter: C arrays and golden vectors for the firmware
-    study.py           orchestration of the whole sensors study
+    study.py           the study's stages, in order
 tests/                 one file per module or behaviour; tests/skab_tree.py builds a stand-in SKAB
 
 firmware/
@@ -77,7 +75,7 @@ Fixed before any model was trained, and the reason the reported SKAB numbers are
 
 ## Extending
 
-- A new sensor dataset: a new adapter beside `skab.py` that returns `Experiment` objects; the rest of the track is unchanged.
+- A new sensor dataset: a new adapter beside `skab.py` that returns `Experiment` objects; nothing else changes.
 - A new backend (ONNX Runtime, a vendor NPU delegate): a new `Reconstructor` in `runtimes.py`.
 - A new compression method: a new function in `compress.py` and one entry in `study._compressed_variants`; selection, evaluation and the report pick it up.
 - A new board: a new folder under `firmware/` that consumes the files `export.py` writes.

@@ -1,9 +1,8 @@
-"""Fitting autoencoders, and distillation from a teacher's reconstructions.
+"""Training autoencoders, with optional distillation from a teacher.
 
-Distillation here needs no custom loop. For mean squared error,
-(1 - a) * |s - x|^2 + a * |s - t|^2 = |s - ((1 - a) x + a t)|^2 + constant,
-so training the student on the blended target (1 - a) x + a t is exactly the weighted sum of
-"reconstruct the input" and "reconstruct what the teacher reconstructs".
+Distillation needs no custom loop: for squared error,
+(1 - a) * |s - x|^2 + a * |s - t|^2 = |s - ((1 - a) * x + a * t)|^2 + const,
+so fitting the student to the blended target is the weighted two-term objective.
 """
 
 from __future__ import annotations
@@ -33,7 +32,7 @@ class FitSettings:
 
 @dataclass(frozen=True)
 class FitExtras:
-    """Distillation targets in place of the inputs, and callbacks such as pruning's."""
+    """Targets other than the inputs (distillation), and extra callbacks (pruning)."""
 
     targets: FloatArray | None = None
     callbacks: tuple[Any, ...] = ()
@@ -46,7 +45,7 @@ def fit_autoencoder(
     settings: FitSettings,
     extras: FitExtras | None = None,
 ) -> dict[str, list[float]]:
-    """Fit on the targets (default: the inputs); early stopping judges plain reconstruction."""
+    """Fit with early stopping on plain reconstruction of the validation windows."""
     extras = extras or FitExtras()
     targets = extras.targets
     if targets is not None and targets.shape != train.shape:
@@ -77,7 +76,7 @@ def blended_targets(windows: FloatArray, teacher: FloatArray, alpha: float) -> F
 
 
 def fit_like_skab(model: Any, windows: FloatArray) -> None:
-    """SKAB's Conv_AE.fit: 100 epochs, batch 32, last 10% held out, patience 5, last weights."""
+    """SKAB's Conv_AE.fit: 100 epochs, batch 32, 10% validation split, patience 5."""
     model.compile(optimizer=keras.optimizers.Adam(learning_rate=0.001), loss="mse")
     model.fit(
         windows,

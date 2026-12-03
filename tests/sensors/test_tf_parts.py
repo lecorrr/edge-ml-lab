@@ -17,7 +17,6 @@ if importlib.util.find_spec("tf_keras") is None:
     pytest.skip("needs the sensors extra", allow_module_level=True)
 pytestmark = pytest.mark.tf
 
-# compress, like every module here, loads TensorFlow through tfenv, which refuses to run after it.
 from edgeml.sensors import arena_probe, compress, export, models, tfenv  # noqa: E402
 from edgeml.sensors.contracts import WINDOW, SensorsError  # noqa: E402
 from edgeml.sensors.runtimes import (  # noqa: E402
@@ -170,8 +169,7 @@ def test_an_op_without_a_resolver_method_stops_the_export() -> None:
 
 
 def test_arena_search_survives_tflite_micro_crashing_on_a_small_arena() -> None:
-    # TFLite Micro segfaults instead of failing at some too-small arenas for this model (seen
-    # with 8 channels and 8/4 filters). Each probe runs in a child process, so the search lives.
+    # This model makes TFLite Micro segfault, not fail, at some too-small arenas.
     narrow = compress.channel_pruned(models.student_conv_ae(WINDOW, 8), (8, 4))
     calibration = np.random.default_rng(0).normal(size=(128, WINDOW, 8)).astype(np.float32)
     model = compress.to_int8_tflite(narrow, calibration)
@@ -192,14 +190,13 @@ def test_arena_probe_runs_the_model_and_rejects_bad_arguments(
 
 
 def test_tensorflow_runs_on_the_cpu_only() -> None:
-    # tfenv hides GPUs; its docstring says why (no gain, reproducible numbers, a TF 2.22 bug).
     assert os.environ["CUDA_VISIBLE_DEVICES"] == "-1"
     assert tfenv.tf.config.list_physical_devices("GPU") == []
 
 
 def test_tfenv_refuses_to_run_after_tensorflow_is_loaded() -> None:
     code = "import tensorflow\nimport edgeml.sensors.tfenv\n"
-    result = subprocess.run(  # noqa: S603 (fixed arguments: this interpreter and constant code)
+    result = subprocess.run(  # noqa: S603
         [sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=300, check=False
     )
     assert result.returncode != 0
