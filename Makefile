@@ -1,5 +1,10 @@
 # One command per job. CI runs `make check` on every push, so green here means green there.
 
+# The locked venv is the whole Python environment. A PYTHONPATH from the shell (a sourced ROS 2
+# setup adds its own Python's packages) would put another interpreter's packages, and their
+# pytest plugins, into ours.
+unexport PYTHONPATH
+
 MODEL_DIR := firmware/esp32s3/main/model
 TFLM_DIR := build/deps/esp-tflite-micro
 # Bounded on purpose: a bare -j starts every compile at once and can exhaust memory.
