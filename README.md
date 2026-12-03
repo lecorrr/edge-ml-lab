@@ -78,7 +78,7 @@ The replay passes only if every golden window's int8 output is byte-identical to
 
 ## Reproduce
 
-Python 3.12 and [uv](https://docs.astral.sh/uv/). Everything else is pinned in `uv.lock`.
+Python 3.12 and [uv](https://docs.astral.sh/uv/). Everything else is pinned in `uv.lock`. The sensors track runs on the CPU; a GPU is neither needed nor used.
 
 ```bash
 uv sync --all-extras

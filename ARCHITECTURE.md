@@ -69,7 +69,8 @@ Fixed before any model was trained, and the reason the reported SKAB numbers are
 
 - Sensor windows are `(window, channel)` float32 in SKAB's channel order, `contracts.SKAB_CHANNELS`.
 - Standardisation is fitted on an experiment's first 400 rows and applied to the whole experiment. The firmware does the same on its first 400 samples.
-- Float to int8 rounds half away from zero, in Python (`contracts.quantize`) and in C (`lroundf`).
+- Float to int8 rounds half away from zero, in Python (`contracts.quantize`) and in the firmware (`Quantize`), with the same double-precision formula.
+- TensorFlow loads only through `tfenv`, which refuses to run after it: Keras 2, quiet logs, and the CPU only. The models are tiny, CPU runs reproduce the recorded numbers, and TensorFlow 2.22's int8 converter fails on a machine with an NVIDIA driver but no CUDA runtime.
 - An int8 model must give byte-identical outputs in LiteRT (reference kernels) and TFLite Micro; the study records the count of differing windows for every variant.
 - TFLite Micro can crash, not just fail, when its arena is too small, so the minimal arena is searched with one child process per probe.
 - Datasets live in `data/` and runs in `runs/`, both git-ignored. A dataset is accepted only if every file matches its manifest. Golden vectors for the firmware come from a seeded signal, never from SKAB.

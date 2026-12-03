@@ -6,12 +6,14 @@ never writes, a stage that crashes after an hour of training.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 
 import pytest
 
-pytest.importorskip("tf_keras", reason="needs the sensors extra")
+if importlib.util.find_spec("tf_keras") is None:
+    pytest.skip("needs the sensors extra", allow_module_level=True)
 pytestmark = pytest.mark.tf
 
 from edgeml.cli import EXIT_OK, main  # noqa: E402

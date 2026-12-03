@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import importlib.util
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
-pytest.importorskip("tf_keras", reason="needs the sensors extra")
+if importlib.util.find_spec("tf_keras") is None:
+    pytest.skip("needs the sensors extra", allow_module_level=True)
 pytestmark = pytest.mark.tf
 
-from edgeml.sensors import arena_probe, compress, export, models  # noqa: E402
+# compress, like every module here, loads TensorFlow through tfenv, which refuses to run after it.
+from edgeml.sensors import arena_probe, compress, export, models, tfenv  # noqa: E402
 from edgeml.sensors.contracts import WINDOW, SensorsError  # noqa: E402
 from edgeml.sensors.runtimes import (  # noqa: E402
     KerasReconstructor,
@@ -183,3 +189,18 @@ def test_arena_probe_runs_the_model_and_rejects_bad_arguments(
     assert arena_probe.main([str(path), str(64 * 1024)]) == arena_probe.EXIT_FITS
     assert arena_probe.main([str(path)]) == arena_probe.EXIT_USAGE
     assert arena_probe.main([str(path), "-1"]) == arena_probe.EXIT_USAGE
+
+
+def test_tensorflow_runs_on_the_cpu_only() -> None:
+    # tfenv hides GPUs; its docstring says why (no gain, reproducible numbers, a TF 2.22 bug).
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == "-1"
+    assert tfenv.tf.config.list_physical_devices("GPU") == []
+
+
+def test_tfenv_refuses_to_run_after_tensorflow_is_loaded() -> None:
+    code = "import tensorflow\nimport edgeml.sensors.tfenv\n"
+    result = subprocess.run(  # noqa: S603 (fixed arguments: this interpreter and constant code)
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=300, check=False
+    )
+    assert result.returncode != 0
+    assert "TensorFlow was imported before edgeml.sensors.tfenv" in result.stderr

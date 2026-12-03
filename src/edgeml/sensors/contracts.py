@@ -1,8 +1,8 @@
 """Types and conventions shared by the sensors track. No TensorFlow here.
 
 Windows are float32 arrays shaped (count, WINDOW, channels) in SKAB_CHANNELS order. An int8 model
-sees them through `quantize`, which rounds half away from zero exactly like the firmware's
-`lroundf`; NumPy's own `round` goes to even and would disagree on every exact half.
+sees them through `quantize`, which rounds half away from zero in double with the same formula
+as the firmware's `Quantize`; NumPy's own `round` goes to even and would disagree on every half.
 """
 
 from __future__ import annotations
@@ -102,7 +102,10 @@ class QuantParams:
 
 
 def quantize(values: FloatArray, params: QuantParams) -> Int8Array:
-    """Float to int8, rounding half away from zero (C's lroundf), saturating at the int8 range."""
+    """Float to int8: divide in double, round half away from zero, saturate at the int8 range.
+
+    firmware/common/detector.cc `Quantize` repeats this formula operation by operation.
+    """
     scaled = np.asarray(values, dtype=np.float64) / params.scale
     rounded = np.sign(scaled) * np.floor(np.abs(scaled) + 0.5)
     result: Int8Array = np.clip(rounded + params.zero_point, -128, 127).astype(np.int8)
