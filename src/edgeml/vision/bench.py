@@ -17,7 +17,7 @@ import torch
 from edgeml.vision.config import DetectorSettings, Mode
 from edgeml.vision.contracts import Detections, VisionError
 from edgeml.vision.evaluate import Evaluation, evaluate
-from edgeml.vision.runtimes import Detector, cuda_sync, predict, run_timed
+from edgeml.vision.runtimes import Detector, Image, cuda_sync, predict, run_timed, warm_up
 from edgeml.vision.selection import Scored
 from edgeml.vision.store import Paths, load_detections, save_detections
 from edgeml.vision.visdrone import Sample
@@ -73,6 +73,8 @@ def score(variant: Variant, model: str, mode: Mode, bench: Bench) -> tuple[Score
         "precision": variant.precision,
         "head": "NMS-free" if bench.settings.end2end else "NMS",
         "device": meta["device"],
+        # Files saved before this count existed hold none: the detections contract refused them.
+        "crossed_boxes": int(meta.get("crossed_boxes", 0)),
     }
     variant_key = f"{variant.key}-{bench.head}"
     scored = Scored(
@@ -89,12 +91,17 @@ def _run(variant: Variant, mode: Mode, bench: Bench) -> tuple[list[Detections], 
     frame = tiles
     if mode.frame_imgsz != settings.imgsz:
         frame = Detector(variant.file, variant.device, replace(settings, imgsz=mode.frame_imgsz))
-    timed = run_timed(
-        [s.image for s in bench.samples],
-        lambda image: predict(image, mode, tiles, frame),
-        bench.warmup,
-        cuda_sync(tiles.device),
-    )
+    detectors = [tiles] if frame is tiles else [tiles, frame]
+    images = [s.image for s in bench.samples]
+    sync = cuda_sync(tiles.device)
+
+    def infer(image: Image) -> Detections:
+        return predict(image, mode, tiles, frame)
+
+    warm_up(images[: bench.warmup], infer, sync)
+    # The warm-up frames are scored again in the timed pass: count their boxes there only.
+    warmup_crossed = sum(d.crossed for d in detectors)
+    timed = run_timed(images, infer, sync)
     meta = {
         "images": len(bench.samples),
         "latency": asdict(timed.latency),
@@ -102,6 +109,7 @@ def _run(variant: Variant, mode: Mode, bench: Bench) -> tuple[list[Detections], 
         "mode": asdict(mode),
         "settings": asdict(settings),
         "device": _device_name(tiles.device),
+        "crossed_boxes": sum(d.crossed for d in detectors) - warmup_crossed,
     }
     return timed.detections, meta
 

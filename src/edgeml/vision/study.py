@@ -190,9 +190,11 @@ def _scored(context: Context, bench: Bench, jobs: Sequence[Job]) -> list[tuple[S
         if scored.key in found:
             continue
         found[scored.key] = (scored, evaluation)
+        crossed = scored.extra["crossed_boxes"]
         context.log(
             f"{bench.split} {scored.key}: AP {scored.ap:.2f},"
             f" AP small {scored.metrics['ap_small']:.2f}, {scored.median_ms:.1f} ms per frame"
+            + (f", {crossed} boxes with crossed sides removed" if crossed else "")
         )
     return list(found.values())
 
@@ -520,7 +522,7 @@ def stage_compare(context: Context) -> dict[str, Any]:
 def stage_sahi(context: Context) -> dict[str, Any]:
     """SAHI's own pipeline against the batched tiler: same weights, same images, NMS head."""
     from edgeml.vision.evaluate import evaluate
-    from edgeml.vision.runtimes import cuda_sync, run_timed
+    from edgeml.vision.runtimes import cuda_sync, run_timed, warm_up
     from edgeml.vision.sahi_ref import SahiDetector
 
     c, student = context.config, context.result("modes")["student"]
@@ -535,7 +537,9 @@ def stage_sahi(context: Context) -> dict[str, Any]:
         def infer(image: np.ndarray, size: int = batch) -> Any:
             return sahi.predict(image, mode.tile or c.slices.tile, mode.overlap, size)
 
-        timed = run_timed([s.image for s in bench.samples], infer, c.warmup, sync)
+        images = [s.image for s in bench.samples]
+        warm_up(images[: c.warmup], infer, sync)
+        timed = run_timed(images, infer, sync)
         metrics = evaluate([s.truth for s in bench.samples], timed.detections).metrics()
         rows[f"sahi-batch{batch}"] = {"metrics": metrics, "latency": asdict(timed.latency)}
         context.log(f"SAHI batch {batch}: AP {metrics['ap']:.2f}, {timed.latency.median_ms:.1f} ms")

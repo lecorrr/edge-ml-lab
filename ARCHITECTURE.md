@@ -115,7 +115,7 @@ Vision, fixed before any model was trained: VisDrone's **train** split trains (a
 - Datasets live in `data/` and runs in `runs/`, both git-ignored. A dataset is accepted only if every file matches its manifest. Golden vectors for the firmware come from a seeded signal, never from SKAB.
 
 - Vision boxes are float64 (x1, y1, x2, y2) in the pixels of the image they belong to; a detector's output arrives in the same frame.
-- Every vision backend gets the same input: the frame (or tile) letterboxed to the model size with full padding by Ultralytics' `LetterBox`, then Ultralytics' NMS and box scaling. A head is chosen explicitly (`DetectorSettings.end2end`), and a file whose head differs is refused.
+- Every vision backend gets the same input: the frame (or tile) letterboxed to the model size with full padding by Ultralytics' `LetterBox`; the same post-processing follows: boxes whose sides cross are removed and counted (`runtimes.without_crossed`), then Ultralytics' NMS, with its time limit off, and box scaling; a box with NaN or infinite sides is an error. A head is chosen explicitly (`DetectorSettings.end2end`), and a file whose head differs is refused.
 - A study directory belongs to one configuration; a stage's record marks it finished, and saved detections are reused instead of rerunning a model.
 
 - Geometry works in board millimetres: x to the right, y down, z away from the camera, origin at the board's top-left corner; an object's top face is at z = -thickness. Pixels follow OpenCV: pixel (0, 0)'s centre is at (0, 0).

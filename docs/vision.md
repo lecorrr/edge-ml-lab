@@ -65,6 +65,8 @@ TensorRT 11 builds strongly typed networks only: its FP16 and INT8 builder flags
 
 One ONNX file per variant, with a dynamic batch, feeds ONNX Runtime (CPU, CUDA) and TensorRT. Engines are built for 640x640 inputs and batches of 1 to 16 (optimised for 8), so one engine runs a whole frame or all of its tiles. Every backend loads through Ultralytics' AutoBackend and receives the same letterboxed tensor; ONNX Runtime falling back to the CPU when CUDA was asked for is an error here, not a warning.
 
+The post-processing is shared as well. YOLO26 regresses each box's four side distances directly, and only anchors matched to an object learn them, so a weak anchor can put a box's right side left of its left side. Such a box covers nothing: it is removed before NMS and counted, and the report names every run where that happened. Ultralytics would report these boxes and SAHI drops them after its NMS. Ultralytics' NMS also gives up after 2 s plus 50 ms per image and returns no boxes for the rest of the batch; that limit is off here, so a slow CPU run cannot score empty images. A box with NaN or infinite sides is an overflow, not a weak anchor, and stops the run: clipping to the image would otherwise turn infinity into an image edge.
+
 The deployed variant is the fastest on the GPU whose val AP is within 1.0 point of the FP32 PyTorch reference.
 
 ## Running it

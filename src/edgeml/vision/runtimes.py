@@ -3,12 +3,14 @@
 PyTorch checkpoints, ONNX files (in ONNX Runtime) and TensorRT engines all load through
 Ultralytics' AutoBackend. Each image is letterboxed to the model size with full padding: the
 Ultralytics predictor pads PyTorch inputs only to a stride multiple and ONNX inputs fully, which
-would give two backends different inputs and blame the difference on precision. Ultralytics' NMS
-and box scaling then map the output back to the image.
+would give two backends different inputs and blame the difference on precision. Boxes whose sides
+cross are removed (`without_crossed`), then Ultralytics' NMS and box scaling map the output back
+to the image.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -59,6 +61,13 @@ class Detector:
             _require_provider(self.backend, provider)
         self.letterbox = LetterBox((settings.imgsz, settings.imgsz), auto=False)
         self.device = self.backend.device
+        # Kept on the device, so counting adds no wait for the GPU inside the timed path.
+        self._crossed = torch.zeros((), dtype=torch.long, device=self.device)
+
+    @property
+    def crossed(self) -> int:
+        """Boxes removed so far because their sides crossed: those that scored above `conf`."""
+        return int(self._crossed)
 
     def detect(self, images: Sequence[Image]) -> list[Detections]:
         found: list[Detections] = []
@@ -72,22 +81,69 @@ class Detector:
         batch = np.stack([self.letterbox(image=image) for image in images])
         tensor = torch.from_numpy(batch[..., ::-1].transpose(0, 3, 1, 2).copy()).to(self.device)
         tensor = (tensor.half() if self.backend.fp16 else tensor.float()) / 255
+        end2end = bool(self.backend.end2end)
         with torch.inference_mode():
             raw = self.backend(tensor)
+            # A checkpoint returns (output, raw head tensors); an export returns the output alone.
+            output = raw[0] if isinstance(raw, list | tuple) else raw
+            output, crossed = without_crossed(output, s.conf, end2end)
+            self._crossed = self._crossed + crossed
             kept = non_max_suppression(
-                raw, s.conf, s.iou, max_det=s.max_det, end2end=bool(self.backend.end2end)
+                output,
+                s.conf,
+                s.iou,
+                max_det=s.max_det,
+                end2end=end2end,
+                # The default gives up after 2 s plus 50 ms per image and returns no boxes for
+                # the rest of the batch, with only a warning: a slow run would score empty images.
+                max_time_img=math.inf,
             )
         result = []
-        for image, rows in zip(images, kept, strict=True):
+        for image, found in zip(images, kept, strict=True):
+            rows = found.float().cpu()
+            # Checked before scaling, whose clipping to the image would turn infinity into an edge.
+            if not torch.isfinite(rows[:, :4]).all():
+                raise VisionError(f"{self.name}: a box with NaN or infinite sides; an overflow?")
             boxes = scale_boxes((s.imgsz, s.imgsz), rows[:, :4].clone(), image.shape[:2])
             result.append(
-                Detections.of(
-                    boxes.float().cpu().numpy(),
-                    rows[:, 4].float().clamp(0, 1).cpu().numpy(),
-                    rows[:, 5].cpu().numpy(),
-                )
+                Detections.of(boxes.numpy(), rows[:, 4].clamp(0, 1).numpy(), rows[:, 5].numpy())
             )
         return result
+
+
+def without_crossed(
+    output: torch.Tensor, conf: float, end2end: bool
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """`output` with a score of 0 for every box whose sides cross, and how many scored above `conf`.
+
+    YOLO26 regresses a box's four side distances directly (no DFL), and only anchors matched to an
+    object get a box loss, so a weak anchor can put a box's right side left of its left side. Such
+    a box covers nothing. Ultralytics would report it, SAHI drops it after NMS; here it goes before
+    NMS, as torchvision's detectors remove empty boxes, so it takes no place in `max_det`. A box
+    with NaN or infinite sides is not a weak anchor but an overflow: it is left for the detector
+    to refuse.
+
+    One-to-many head: (batch, 4 + classes, anchors), rows centre x, centre y, width, height, then
+    class scores. One-to-one head: (batch, boxes, 6), columns x1, y1, x2, y2, score, class.
+    """
+    if output.ndim != 3 or output.shape[-1 if end2end else 1] < (6 if end2end else 5):
+        head = "(batch, boxes, 6)" if end2end else "(batch, 4 + classes, anchors)"
+        raise VisionError(f"the model returned {tuple(output.shape)}, not {head}")
+    if end2end:
+        finite = torch.isfinite(output[..., :4]).all(-1)
+        crossed = (output[..., 2] <= output[..., 0]) | (output[..., 3] <= output[..., 1])
+        best = output[..., 4]
+        crossed &= finite
+        scores = output[..., 4:5].masked_fill(crossed[..., None], 0)
+        cleaned = torch.cat([output[..., :4], scores, output[..., 5:]], dim=-1)
+    else:
+        finite = torch.isfinite(output[:, :4]).all(1)
+        crossed = (output[:, 2] <= 0) | (output[:, 3] <= 0)
+        best = output[:, 4:].amax(1)
+        crossed &= finite
+        scores = output[:, 4:].masked_fill(crossed[:, None], 0)
+        cleaned = torch.cat([output[:, :4], scores], dim=1)
+    return cleaned, (crossed & (best > conf)).sum()
 
 
 def _require_provider(backend: AutoBackend, provider: str) -> None:
@@ -136,21 +192,25 @@ class Timed:
     latency: Latency  # per frame, from decoded pixels to detections
 
 
+def warm_up(
+    images: Sequence[Path], infer: Callable[[Image], Detections], sync: Callable[[], None]
+) -> None:
+    """Run `images` once, untimed, so lazy initialisation is not measured by `run_timed`."""
+    for path in images:
+        infer(_read(path))
+    sync()
+
+
 def run_timed(
     images: Sequence[Path],
     infer: Callable[[Image], Detections],
-    warmup: int,
     sync: Callable[[], None],
     clock: Callable[[], float] = time.perf_counter,
 ) -> Timed:
-    """Detections for every image, and the time each took once decoded.
+    """Detections for every image, and the time each took once decoded; `warm_up` goes first.
 
-    Decoding the JPEG is left out: a camera pipeline hands over decoded frames. The first
-    `warmup` frames are run once untimed first, so lazy initialisation is not measured.
+    Decoding the JPEG is left out: a camera pipeline hands over decoded frames.
     """
-    for path in images[:warmup]:
-        infer(_read(path))
-    sync()
     found, times_ms = [], []
     for path in images:
         image = _read(path)

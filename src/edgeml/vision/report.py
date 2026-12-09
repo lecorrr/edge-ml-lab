@@ -69,6 +69,18 @@ def scored_table(rows: Iterable[Record], marks: dict[str, str] | None = None) ->
     return _table(header, body)
 
 
+def crossed_note(rows: Iterable[Record]) -> str:
+    """The runs whose model gave boxes with crossed sides, removed before NMS; empty if none did."""
+    found = [
+        f"`{r['key']}` {r['extra']['crossed_boxes']}"
+        for r in rows
+        if r.get("extra", {}).get("crossed_boxes", 0)
+    ]
+    if not found:
+        return ""
+    return f"\nBoxes with crossed sides, removed before NMS: {', '.join(found)}.\n"
+
+
 def differences_table(differences: dict[str, Record]) -> str:
     rows = [
         [name, f"{d['ap_change']:+.2f}", f"{d['interval'][0]:+.2f} to {d['interval'][1]:+.2f}"]
@@ -95,13 +107,19 @@ def markdown(records: dict[str, Record]) -> str:
             f"Chosen on val: mode `{modes['mode']}`, student `{modes['student']}`, "
             f"{'NMS-free' if modes['end2end'] else 'NMS'} head.\n\n",
             scored_table(modes["rows"]),
+            crossed_note(modes["rows"]),
         ]
     if "compare" in records:
         compare = records["compare"]["result"]
         marks = {compare["reference"]: "FP32 reference", compare["deployed"]: "deployed"}
         parts += ["## Backends and precisions (val)\n", scored_table(compare["rows"], marks)]
+        parts += [crossed_note(compare["rows"])]
     if "test" in records:
         test = records["test"]["result"]
-        parts += ["## Test-dev, scored once\n", scored_table(test["rows"])]
+        parts += [
+            "## Test-dev, scored once\n",
+            scored_table(test["rows"]),
+            crossed_note(test["rows"]),
+        ]
         parts += ["\n", differences_table(test["differences"])]
     return "\n".join(parts)

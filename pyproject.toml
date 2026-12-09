@@ -1,6 +1,6 @@
 [project]
 name = "edgeml"
-version = "0.3.0rc4"
+version = "0.3.0rc5"
 description = "Models taken from training to measured deployment: sensor anomaly detection on microcontrollers, small-object detection on a GPU, measurement from one camera"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

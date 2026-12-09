@@ -178,6 +178,19 @@ def test_report_writes_missing_numbers_as_na() -> None:
     assert report._f(None) == "n/a"
 
 
+def test_report_names_the_runs_that_had_crossed_boxes() -> None:
+    rows = [
+        {"key": "a", "extra": {"crossed_boxes": 0}},
+        {"key": "b", "extra": {"crossed_boxes": 7}},
+        {"key": "c", "extra": {}},  # scored before the count existed
+    ]
+    note = report.crossed_note(rows)
+    assert "`b` 7" in note
+    assert "`a`" not in note
+    assert "`c`" not in note
+    assert report.crossed_note(rows[:1]) == ""
+
+
 def test_pretrained_weights_are_checked_by_hash(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
