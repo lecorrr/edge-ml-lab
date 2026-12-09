@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from edgeml.vision import config, study
+from edgeml.vision import config, export, study
 from edgeml.vision.config import Fit, SliceSettings
 from edgeml.vision.contracts import VisionError
 from edgeml.vision.store import Paths, read_json
@@ -96,6 +96,12 @@ def test_export_writes_fp32_fp16_and_int8_with_qdq(finished: tuple[Path, list[st
     assert facts["student"]["fp32"]["quantize_nodes"] == 0
     assert facts["student"]["int8-entropy-headfp16"]["quantize_nodes"] > 0
     assert set(facts) == {"student", "pruned"}  # no QAT model on a CPU
+    files = stage(root, "export")["result"]["files"]["student"]
+    reference = export.metadata(Path(files["fp32"]))
+    for name in ("fp16", "int8-entropy-headfp16"):
+        assert (
+            export.metadata(Path(files[name])) == reference
+        )  # ModelOpt drops it; export copies it
 
 
 def test_pruning_shrinks_the_model_and_training_keeps_it_small(

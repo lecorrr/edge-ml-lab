@@ -94,7 +94,7 @@ def to_fp16(source: Path, target: Path, sample: np.ndarray) -> Path:
         keep_io_types=True,
         calibration_data={_input_name(source): sample.astype(np.float32)},
     )
-    onnx.save(converted, str(target))
+    onnx.save(_with_metadata(converted, source), str(target))
     return target
 
 
@@ -123,7 +123,19 @@ def to_int8(source: Path, target: Path, calibration: np.ndarray, settings: Int8S
         output_path=str(target),
         log_level="WARNING",
     )
+    onnx.save(_with_metadata(onnx.load(str(target)), source), str(target))
     return target
+
+
+def _with_metadata(model: onnx.ModelProto, source: Path) -> onnx.ModelProto:
+    """`model` with `source`'s metadata: Ultralytics' class names, stride, image size and head.
+
+    ModelOpt's FP16 and INT8 outputs drop it, and both the engine header and AutoBackend read it.
+    """
+    del model.metadata_props[:]
+    for prop in onnx.load(str(source), load_external_data=False).metadata_props:
+        model.metadata_props.add(key=prop.key, value=prop.value)
+    return model
 
 
 def count_ops(path: Path, op_type: str) -> int:
