@@ -7,6 +7,7 @@ geometry cores are NumPy only: no torch, Ultralytics, SAHI, ONNX, TensorRT or Op
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
@@ -91,3 +92,24 @@ def test_the_check_catches_a_heavy_vision_import() -> None:
 def test_the_check_catches_opencv_in_the_geometry_adapters() -> None:
     result = import_with_heavy_packages_blocked(("edgeml.geometry.measure",))
     assert result.returncode != 0
+
+
+def test_the_vision_path_never_hides_the_gpu() -> None:
+    """TensorFlow's CPU-only set-up (edgeml.sensors.tfenv) hides every GPU from its process, so
+    the vision commands and the GPU tests must never import it."""
+    code = (
+        "import os, sys\n"
+        "import edgeml.cli, edgeml.vision.study, edgeml.vision.runtimes, edgeml.vision.export\n"
+        "assert 'edgeml.sensors.tfenv' not in sys.modules, 'the vision path imported tfenv'\n"
+        "assert 'CUDA_VISIBLE_DEVICES' not in os.environ, os.environ['CUDA_VISIBLE_DEVICES']\n"
+    )
+    environment = {k: v for k, v in os.environ.items() if k != "CUDA_VISIBLE_DEVICES"}
+    result = subprocess.run(  # noqa: S603 (this interpreter and constant code)
+        [sys.executable, "-I", "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+        env=environment,
+    )
+    assert result.returncode == 0, result.stderr

@@ -25,7 +25,10 @@ SIZE = 64
 
 def require_gpu() -> None:
     reason = None
-    if not torch.cuda.is_available():
+    if os.environ.get("CUDA_VISIBLE_DEVICES") == "-1":
+        # edgeml.sensors.tfenv runs TensorFlow on the CPU by hiding every GPU from its process.
+        reason = "the GPU is hidden in this process by TensorFlow's CPU-only set-up: make check-gpu"
+    elif not torch.cuda.is_available():
         reason = "no CUDA device"
     else:
         try:

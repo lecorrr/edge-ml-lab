@@ -79,8 +79,10 @@ firmware-cortexm:
 	uv run edgeml sensors cortexm --build build/cortexm --deps $(CORTEXM_DEPS) --model $(MODEL_DIR)
 
 # The TensorRT tests on this machine's GPU; they fail rather than skip without CUDA or TensorRT.
+# Only their file is collected: collecting the sensors tests imports TensorFlow's CPU-only set-up,
+# which hides the GPU from the whole test process (in `make check` they skip for that reason).
 check-gpu:
-	EDGEML_REQUIRE_GPU=1 uv run pytest -m gpu --no-cov
+	EDGEML_REQUIRE_GPU=1 uv run pytest -m gpu --no-cov tests/vision/test_gpu.py
 
 # VisDrone2019-DET from Ultralytics' mirror, every archive checked against its SHA-256.
 vision-data:
