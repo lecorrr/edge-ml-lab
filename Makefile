@@ -13,7 +13,17 @@ SANITIZE ?= address,undefined
 # The newest recorded study unless given: make firmware-model RUN=runs/<run>
 RUN ?= $(lastword $(sort $(wildcard runs/*-sensors-study)))
 
-.PHONY: check lint types test data study smoke firmware-model firmware-host
+# The Cortex-M builds: two cores, each with CMSIS-NN and with TFLM's reference kernels.
+CORTEXM_DEPS := build/deps/cortexm
+CORTEXM_CORES := cortex-m4 cortex-m33
+CORTEXM_KERNELS := cmsis_nn reference
+
+# The vision study's GPU; "cpu" runs everything TensorRT does not need.
+DEVICE ?= 0
+WORKERS ?= 8
+
+.PHONY: check lint types test data study smoke firmware-model firmware-host firmware-cortexm \
+	check-gpu vision-data vision-smoke vision-study vision-report geometry-sheet geometry-study
 
 check: lint types test
 
@@ -51,3 +61,48 @@ firmware-host:
 	  -DEDGEML_SANITIZE=$(SANITIZE)
 	cmake --build build/host --parallel $(JOBS)
 	ctest --test-dir build/host --output-on-failure
+
+# The firmware with TFLite Micro for Cortex-M4 and Cortex-M33, with CMSIS-NN and with the reference
+# kernels. Each QEMU image runs the replay check and counts instructions per window; each part's
+# image is linked against that part's memory, so one that does not fit fails here. Records the
+# results under runs/. Needs apt's gcc-arm-none-eabi, libnewlib-arm-none-eabi,
+# libstdc++-arm-none-eabi-newlib and qemu-system-arm.
+firmware-cortexm:
+	firmware/cortexm/fetch_deps.sh $(CORTEXM_DEPS)
+	@set -e; for core in $(CORTEXM_CORES); do for kernels in $(CORTEXM_KERNELS); do \
+	  cmake -S firmware/cortexm -B build/cortexm/$$core-$$kernels \
+	    -DCMAKE_TOOLCHAIN_FILE=$(abspath firmware/cortexm/toolchain.cmake) -DEDGEML_CPU=$$core \
+	    -DEDGEML_KERNELS=$$kernels -DDEPS_DIR=$(abspath $(CORTEXM_DEPS)) \
+	    -DMODEL_DIR=$(abspath $(MODEL_DIR)); \
+	  cmake --build build/cortexm/$$core-$$kernels --parallel $(JOBS); \
+	done; done
+	uv run edgeml sensors cortexm --build build/cortexm --deps $(CORTEXM_DEPS) --model $(MODEL_DIR)
+
+# The TensorRT tests on this machine's GPU; they fail rather than skip without CUDA or TensorRT.
+check-gpu:
+	EDGEML_REQUIRE_GPU=1 uv run pytest -m gpu --no-cov
+
+# VisDrone2019-DET from Ultralytics' mirror, every archive checked against its SHA-256.
+vision-data:
+	uv run edgeml vision fetch
+
+# Every stage on a sliver of the data, one epoch each: about half an hour on the GPU with the
+# downloads. It proves the pipeline and measures nothing. Results go to runs/vision-smoke.
+vision-smoke:
+	uv run edgeml vision study --profile smoke --device $(DEVICE) --workers $(WORKERS)
+
+# The full study into runs/vision-full. After a power cut, run it again: it continues from the
+# first unfinished stage, and an interrupted training run resumes from its last epoch.
+vision-study:
+	uv run edgeml vision study --profile full --device $(DEVICE) --workers $(WORKERS)
+
+vision-report:
+	uv run edgeml vision report --study runs/vision-full
+
+# The printable sheet for real photos: print it at actual size (100%).
+geometry-sheet:
+	uv run edgeml geometry sheet --out build/geometry-sheet.png
+
+# The synthetic accuracy study: about two minutes on 2 CPU cores, into runs/<time>-geometry-full.
+geometry-study:
+	uv run edgeml geometry study --profile full

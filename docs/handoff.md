@@ -39,11 +39,42 @@ Two details matter for exact agreement. Threshold constants are double literals,
 | This computer | `make firmware-host` | the replay check, plus unit checks of `Quantize`, `Dequantize`, `Quantile`, `WindowRule` and `Standardizer` against values computed by the Python package |
 | CI, every push | job `sensors` | the same, on a model trained in that job |
 | QEMU, every push | job `esp32s3`, `firmware/esp32s3/qemu_check.sh` | the board build boots in Espressif's QEMU and prints `edgeml: replay PASS` |
+| QEMU, every push | job `cortexm`, `make firmware-cortexm` | Cortex-M4 (MPS2 AN386) and Cortex-M33 (MPS2 AN505) images, with CMSIS-NN and with TFLite Micro's reference kernels, print `edgeml: replay PASS`; each part's image links within that part's flash and RAM |
 | The board | `idf.py flash monitor` | the same line, with the real arena use and microseconds per window |
 
 The replay check passes only if every golden window's int8 output is byte-identical to TFLite Micro's in Python, the residuals and the threshold agree to a relative 1e-9, and every alarm in the golden stream agrees. A residual within 1e-9 of the threshold is reported as a near tie instead of a mismatch.
 
+The Cortex-M images run CMSIS-NN's kernels with their DSP (SIMD) instructions, the same code a part would run: QEMU executes the instructions, it does not stand in for them. CMSIS-NN is designed to match TFLite Micro's reference kernels bit for bit, and the replay check confirms it on both cores.
+
 QEMU runs esp-nn's portable C kernels (`sdkconfig.qemu`); the board runs its S3 assembly kernels. esp-nn keeps both bit-exact with TFLite Micro's reference kernels unless `CONFIG_NN_SKIP_NUDGE` is set, which this project never sets; the replay check on the board is what confirms it.
+
+## Cortex-M parts
+
+`firmware/cortexm` builds `firmware/common` with upstream TensorFlow Lite Micro and CMSIS-NN, at the commits `fetch_deps.sh` pins, with a start-up file and linker scripts of its own and no vendor SDK. Each core gets one image QEMU runs, whose output goes through Arm semihosting, and one image per part, linked against that part's flash and RAM with the heap and stack reserved, so a part the firmware does not fit fails the build. The part images print through ITM, but they leave the clocks at their reset values and have not run on hardware.
+
+Under `qemu -icount shift=0` the emulator's clock advances one nanosecond per instruction and SysTick counts it, so the QEMU images report instructions per window, the same on every run. That is a count of work, not of cycles: a real core adds wait states, pipeline effects and bus contention.
+
+`edgeml sensors cortexm` runs the QEMU images and reads every part image with binutils into a run record. Run `20261209T064059Z-cortexm`, with a model of the deployed architecture (the channel-pruned student, int8, 10,056 B) exported from a test run:
+
+| Core | QEMU board | Kernels | Replay | Instructions per window | Arena used |
+|---|---|---|---|---:|---:|
+| Cortex-M4 | mps2-an386 | CMSIS-NN | PASS | 875,100 | 3,828 of 8,480 B |
+| Cortex-M4 | mps2-an386 | reference | PASS | 16,669,100 | 5,172 of 8,480 B |
+| Cortex-M33 | mps2-an505 | CMSIS-NN | PASS | 874,100 | 3,828 of 8,480 B |
+| Cortex-M33 | mps2-an505 | reference | PASS | 16,669,200 | 5,172 of 8,480 B |
+
+| Part | Core | Flash used | RAM used |
+|---|---|---:|---:|
+| STM32L432KC | Cortex-M4 | 199.6 of 256 KiB (78%) | 38.6 of 64 KiB (60%) |
+| STM32F411CE | Cortex-M4 | 199.6 of 512 KiB (39%) | 38.6 of 128 KiB (30%) |
+| nRF52840 | Cortex-M4 | 199.6 of 1,024 KiB (19%) | 38.6 of 256 KiB (15%) |
+| nRF54L15 | Cortex-M33 | 198.7 of 1,524 KiB (13%) | 38.6 of 256 KiB (15%) |
+| STM32U585 | Cortex-M33 | 198.7 of 2,048 KiB (10%) | 38.6 of 768 KiB (5%) |
+
+- CMSIS-NN executes 19 times fewer instructions per window than the reference kernels on either core, and the outputs stay byte-identical.
+- Of the flash, 38.1 KiB is the replay check's golden data and 9.8 KiB the model; a production image drops the first. Registering only the int8 versions of the convolution kernels (`Register_CONV_2D_INT8`, `Register_TRANSPOSE_CONV_INT8`) saves a further 10.2 KiB in a trial build.
+- Of the RAM, 17.1 KiB is the detector (its calibration buffers), 8.3 KiB the tensor arena, and 12 KiB the reserved heap and stack.
+- "Arena used" is TFLite Micro's figure after allocation, with the same model and arena on both kernel sets: CMSIS-NN's kernels take 1.3 KiB less scratch. The export's 6,784 B is a different measure, the smallest arena with which allocation succeeds in Python, which also covers what allocation needs only while it runs.
 
 ## Memory on the board
 
@@ -61,4 +92,5 @@ QEMU runs esp-nn's portable C kernels (`sdkconfig.qemu`); the board runs its S3 
 ## Not measured yet
 
 - Latency and power on the ESP32-S3 itself: the board has not arrived. QEMU's timings are emulated and are labelled as such.
+- Cycles and power on the STM32 and nRF parts: their images link and fit, but no board has run them.
 - Live input: an MPU6050 on I2C, with its own channels, its own recordings and a model trained on them.

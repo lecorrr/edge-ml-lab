@@ -1,4 +1,4 @@
-"""edge-ml-lab: sensor anomaly detection, trained in Python and deployed to an ESP32-S3."""
+"""edge-ml-lab: models taken from training to measured deployment on their target hardware."""
 
 from importlib.metadata import version
 

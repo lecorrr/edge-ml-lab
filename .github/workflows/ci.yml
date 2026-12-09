@@ -16,13 +16,20 @@ jobs:
   check:
     name: Lint, types, tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # torch with its CUDA libraries and TensorFlow together need more disk than the runner has
+      # free; the preinstalled SDKs below are not used here.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           enable-cache: true
-      - run: uv sync --locked --all-extras
+      # Not the gpu extra: TensorRT is for the desktop's GPU, and its tests skip here.
+      - run: uv sync --locked --extra sensors --extra vision --extra geometry
       - run: make check
 
   sensors:
@@ -35,7 +42,7 @@ jobs:
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           enable-cache: true
-      - run: uv sync --locked --all-extras
+      - run: uv sync --locked --extra sensors
       - name: Fetch SKAB at its pinned commit, every file checked
         run: make data
       - name: Study with one seed and two epochs, exporting the firmware files
@@ -52,6 +59,37 @@ jobs:
         with:
           name: smoke-run
           path: build/runs
+
+  cortexm:
+    name: Cortex-M4 and M33 firmware with CMSIS-NN, booted in QEMU
+    needs: sensors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
+      - name: Arm GNU toolchain, newlib and QEMU from Ubuntu's archive
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gcc-arm-none-eabi \
+            libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib qemu-system-arm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: firmware-model
+          path: firmware/esp32s3/main/model
+      - run: uv sync --locked
+      - name: Build both cores with both kernel sets, run the replay in QEMU, link every part
+        run: make firmware-cortexm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cortexm-run
+          path: |
+            runs
+            build/cortexm/*/qemu.log
+            build/cortexm/*/*.map
 
   esp32s3:
     name: ESP32-S3 firmware, built and booted in QEMU

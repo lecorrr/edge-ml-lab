@@ -24,6 +24,18 @@ TRACKED_PACKAGES = (
     "tensorflow-model-optimization",
     "ai-edge-litert",
     "tflite-micro",
+    "torch",
+    "torchvision",
+    "ultralytics",
+    "sahi",
+    "albumentations",
+    "torch-pruning",
+    "nvidia-modelopt",
+    "onnx",
+    "onnxruntime-gpu",
+    "tensorrt-cu13",
+    "opencv-python-headless",
+    "pycocotools",
 )
 
 

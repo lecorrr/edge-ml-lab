@@ -1,0 +1,107 @@
+"""The vision study's records as Markdown tables. No imports beyond the standard library."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable
+from typing import Any
+
+Record = dict[str, Any]
+
+
+def _table(header: list[str], rows: Iterable[list[str]]) -> str:
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    lines += ["| " + " | ".join(row) + " |" for row in rows]
+    return "\n".join(lines) + "\n"
+
+
+def _f(value: float | None, digits: int = 1) -> str:
+    if value is None or math.isnan(value):
+        return "n/a"
+    return f"{value:.{digits}f}"
+
+
+def data_table(data: Record) -> str:
+    rows = [
+        [
+            name,
+            f"{s['images']:,}",
+            f"{s['objects']:,}",
+            f"{100 * s['small_share']:.0f}%",
+            f"{s['ignored_regions']:,}",
+            f"{data['tiles']['images'].get(name, 0):,}",
+        ]
+        for name, s in data["splits"].items()
+    ]
+    header = ["Split", "Images", "Objects", "Small (< 32x32 px)", "Ignored regions", "Tiles"]
+    return _table(header, rows)
+
+
+def training_table(runs: dict[str, Record]) -> str:
+    rows = [
+        [name, str(r["epochs"]), f"{r['seconds'] / 3600:.2f} h", _f(100 * r["val_map50_95"])]
+        for name, r in runs.items()
+    ]
+    return _table(["Run", "Epochs", "Time", "Ultralytics val mAP50-95 (monitoring)"], rows)
+
+
+def scored_table(rows: Iterable[Record], marks: dict[str, str] | None = None) -> str:
+    marks = marks or {}
+    body = []
+    for r in rows:
+        m, lat = r["metrics"], r["latency"]
+        extra = r.get("extra", {})
+        mark = f" **({marks[r['key']]})**" if r["key"] in marks else ""
+        body.append(
+            [
+                f"{r['model']}{mark}",
+                extra.get("label", r["variant"]),
+                extra.get("head", ""),
+                r["mode"],
+                _f(m["ap"]),
+                _f(m["ap50"]),
+                _f(m["ap_small"]),
+                _f(lat["median_ms"]),
+                _f(lat["p99_ms"]),
+            ]
+        )
+    header = ["Model", "Run as", "Head", "Mode", "AP", "AP50", "AP small", "ms / frame", "p99 ms"]
+    return _table(header, body)
+
+
+def differences_table(differences: dict[str, Record]) -> str:
+    rows = [
+        [name, f"{d['ap_change']:+.2f}", f"{d['interval'][0]:+.2f} to {d['interval'][1]:+.2f}"]
+        for name, d in differences.items()
+    ]
+    return _table(["Comparison (test-dev)", "AP change", "95% interval (paired bootstrap)"], rows)
+
+
+def markdown(records: dict[str, Record]) -> str:
+    """Every finished stage's results, in study order."""
+    parts = ["# Vision study report\n"]
+    if "data" in records:
+        parts += ["## Data\n", data_table(records["data"]["result"])]
+    if "train" in records:
+        runs = dict(records["train"]["result"]["runs"])
+        for extra in ("prune", "qat"):
+            if extra in records:
+                runs.update(records[extra]["result"]["runs"])
+        parts += ["## Training runs\n", training_table(runs)]
+    if "modes" in records:
+        modes = records["modes"]["result"]
+        parts += [
+            "## Inference modes and models (val)\n",
+            f"Chosen on val: mode `{modes['mode']}`, student `{modes['student']}`, "
+            f"{'NMS-free' if modes['end2end'] else 'NMS'} head.\n\n",
+            scored_table(modes["rows"]),
+        ]
+    if "compare" in records:
+        compare = records["compare"]["result"]
+        marks = {compare["reference"]: "FP32 reference", compare["deployed"]: "deployed"}
+        parts += ["## Backends and precisions (val)\n", scored_table(compare["rows"], marks)]
+    if "test" in records:
+        test = records["test"]["result"]
+        parts += ["## Test-dev, scored once\n", scored_table(test["rows"])]
+        parts += ["\n", differences_table(test["differences"])]
+    return "\n".join(parts)

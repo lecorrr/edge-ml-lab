@@ -1,0 +1,29 @@
+{
+  "source": "Ultralytics' mirror of VisDrone2019-DET (https://github.com/VisDrone/VisDrone-Dataset)",
+  "archives": [
+    {
+      "split": "train",
+      "folder": "VisDrone2019-DET-train",
+      "url": "https://github.com/ultralytics/assets/releases/download/v0.0.0/VisDrone2019-DET-train.zip",
+      "sha256": "86a77eba93137bfc16e4993860de9245b0675c0dba0d3ab98fb458699e256f84",
+      "bytes": 1549875511,
+      "images": 6471
+    },
+    {
+      "split": "val",
+      "folder": "VisDrone2019-DET-val",
+      "url": "https://github.com/ultralytics/assets/releases/download/v0.0.0/VisDrone2019-DET-val.zip",
+      "sha256": "abeea063037e5d20398837deb11084e652402a34ddf4f207bdf541a6f2a35ef9",
+      "bytes": 81638851,
+      "images": 548
+    },
+    {
+      "split": "test",
+      "folder": "VisDrone2019-DET-test-dev",
+      "url": "https://github.com/ultralytics/assets/releases/download/v0.0.0/VisDrone2019-DET-test-dev.zip",
+      "sha256": "b28a94b06dfd9e36ce77ff8155fb82b9d2c030f198a76105933bd56c6ea6a68d",
+      "bytes": 311251787,
+      "images": 1610
+    }
+  ]
+}

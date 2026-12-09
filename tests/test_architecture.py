@@ -1,7 +1,8 @@
-"""The core must run without TensorFlow or a TFLite runtime installed.
+"""The core must run without the heavy runtimes installed.
 
 A child interpreter blocks those packages, then imports every core module. A core module that
-imports one of them, directly or through another module, fails this test.
+imports one of them, directly or through another module, fails this test. The vision and
+geometry cores are NumPy only: no torch, Ultralytics, SAHI, ONNX, TensorRT or OpenCV.
 """
 
 from __future__ import annotations
@@ -15,11 +16,28 @@ HEAVY = (
     "tensorflow_model_optimization",
     "ai_edge_litert",
     "tflite_micro",
+    "torch",
+    "torchvision",
+    "ultralytics",
+    "sahi",
+    "albumentations",
+    "onnx",
+    "onnxruntime",
+    "tensorrt",
+    "modelopt",
+    "torch_pruning",
+    "cv2",
+    "PIL",
 )
 CORE = (
     "edgeml.cli",
+    "edgeml.geometry.contracts",
+    "edgeml.geometry.fitting",
+    "edgeml.geometry.lens",
+    "edgeml.geometry.report",
     "edgeml.runs",
     "edgeml.sensors.contracts",
+    "edgeml.sensors.cortexm",
     "edgeml.sensors.evaluate",
     "edgeml.sensors.metrics",
     "edgeml.sensors.preprocess",
@@ -28,6 +46,14 @@ CORE = (
     "edgeml.sensors.selection",
     "edgeml.sensors.skab",
     "edgeml.sensors.synthetic",
+    "edgeml.vision.boxes",
+    "edgeml.vision.config",
+    "edgeml.vision.contracts",
+    "edgeml.vision.evaluate",
+    "edgeml.vision.report",
+    "edgeml.vision.selection",
+    "edgeml.vision.tiling",
+    "edgeml.vision.timing",
 )
 
 
@@ -46,7 +72,7 @@ def import_with_heavy_packages_blocked(
     )
 
 
-def test_the_core_imports_without_tensorflow_or_tflite_runtimes() -> None:
+def test_the_core_imports_without_the_heavy_runtimes() -> None:
     result = import_with_heavy_packages_blocked(CORE)
     assert result.returncode == 0, result.stderr
 
@@ -55,3 +81,13 @@ def test_the_check_itself_catches_a_heavy_import() -> None:
     result = import_with_heavy_packages_blocked(("edgeml.sensors.tfenv",))
     assert result.returncode != 0
     assert "ModuleNotFoundError" in result.stderr or "ImportError" in result.stderr
+
+
+def test_the_check_catches_a_heavy_vision_import() -> None:
+    result = import_with_heavy_packages_blocked(("edgeml.vision.runtimes",))
+    assert result.returncode != 0
+
+
+def test_the_check_catches_opencv_in_the_geometry_adapters() -> None:
+    result = import_with_heavy_packages_blocked(("edgeml.geometry.measure",))
+    assert result.returncode != 0
