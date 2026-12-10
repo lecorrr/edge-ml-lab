@@ -422,7 +422,7 @@ def _build_engines(context: Context) -> dict[str, Any]:  # pragma: no cover (nee
         meta = export.metadata(Path(group.get("fp32", group.get("int8-qat", ""))))
         for name, onnx_file in group.items():
             target = Path(onnx_file).with_suffix(".engine")
-            if target.is_file():
+            if engine.is_current(target, Path(onnx_file)):  # built before a power cut or a stop
                 built[f"{role}/{name}"] = {"engine_bytes": target.stat().st_size}
                 continue
             context.log(f"engine {role}/{name}: building")

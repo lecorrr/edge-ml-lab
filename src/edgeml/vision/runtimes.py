@@ -10,7 +10,6 @@ to the image.
 
 from __future__ import annotations
 
-import functools
 import math
 import time
 from collections.abc import Callable, Sequence
@@ -39,8 +38,6 @@ class Detector:
     ) -> None:
         if not weights.is_file():
             raise VisionError(f"{weights}: no such model file")
-        if weights.suffix == ".onnx" and device != "cpu":
-            _load_cuda_libraries()
         self.name = weights.name
         self.settings = settings
         self.backend = AutoBackend(
@@ -147,18 +144,6 @@ def without_crossed(
         scores = output[:, 4:].masked_fill(crossed[:, None], 0)
         cleaned = torch.cat([output[:, :4], scores], dim=1)
     return cleaned, (crossed & (best > conf)).sum()
-
-
-@functools.cache
-def _load_cuda_libraries() -> None:
-    """Load the CUDA libraries ONNX Runtime's CUDA provider links against, from the pip packages.
-
-    Torch loads only the ones it uses itself. Without cuRAND the provider cannot load, and ONNX
-    Runtime falls back to the CPU, which `_require_provider` turns into an error.
-    """
-    import onnxruntime
-
-    onnxruntime.preload_dlls(cuda=True, cudnn=True, msvc=False)
 
 
 def _require_provider(backend: AutoBackend, provider: str) -> None:

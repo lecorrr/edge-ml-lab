@@ -52,9 +52,16 @@ def tiny(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
     return weights, export.to_onnx(weights, root / "fp32.onnx", SIZE, end2end=False, max_det=50)
 
 
-def frames() -> list[np.ndarray]:
+@pytest.fixture(scope="module")
+def fp16(tiny: tuple[Path, Path]) -> Path:
+    _, fp32 = tiny
+    sample = np.random.default_rng(1).random((1, 3, SIZE, SIZE), dtype=np.float32)
+    return export.to_fp16(fp32, fp32.with_name("fp16.onnx"), sample)
+
+
+def frames(count: int = 3) -> list[np.ndarray]:
     rng = np.random.default_rng(0)
-    return [rng.integers(0, 255, size=(SIZE, SIZE, 3), dtype=np.uint8) for _ in range(3)]
+    return [rng.integers(0, 255, size=(SIZE, SIZE, 3), dtype=np.uint8) for _ in range(count)]
 
 
 def build(onnx_file: Path) -> Path:
@@ -82,20 +89,22 @@ def test_an_fp32_engine_matches_pytorch(tiny: tuple[Path, Path]) -> None:
         np.testing.assert_allclose(np.sort(a.scores)[-top:], np.sort(b.scores)[-top:], atol=2e-3)
 
 
-def test_onnx_runtime_runs_on_cuda_and_matches_pytorch(tiny: tuple[Path, Path]) -> None:
+def test_onnx_runtime_runs_on_cuda_and_matches_pytorch(tiny: tuple[Path, Path], fp16: Path) -> None:
     weights, fp32 = tiny
-    reference = Detector(weights, "0", settings()).detect(frames())
+    reference = Detector(weights, "0", settings()).detect(frames(8))
     # Refused unless the CUDA provider really runs it: no quiet fallback to the CPU.
-    found = Detector(fp32, "0", settings(), "CUDAExecutionProvider").detect(frames())
+    found = Detector(fp32, "0", settings(), "CUDAExecutionProvider").detect(frames(8))
     for a, b in zip(reference, found, strict=True):
         top = min(len(a), len(b), 20)
         np.testing.assert_allclose(np.sort(a.scores)[-top:], np.sort(b.scores)[-top:], atol=2e-3)
+    # The FP16 file is where ONNX Runtime's CUDA provider once failed: two full batches of four.
+    half = Detector(fp16, "0", settings(), "CUDAExecutionProvider").detect(frames(8))
+    assert len(half) == 8
 
 
-def test_fp16_and_int8_engines_build_and_run(tiny: tuple[Path, Path]) -> None:
+def test_fp16_and_int8_engines_build_and_run(tiny: tuple[Path, Path], fp16: Path) -> None:
     _, fp32 = tiny
     sample = np.random.default_rng(1).random((8, 3, SIZE, SIZE), dtype=np.float32)
-    fp16 = export.to_fp16(fp32, fp32.with_name("fp16.onnx"), sample[:1])
     int8 = export.to_int8(
         fp32,
         fp32.with_name("int8.onnx"),

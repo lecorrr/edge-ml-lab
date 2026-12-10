@@ -94,8 +94,19 @@ def to_fp16(source: Path, target: Path, sample: np.ndarray) -> Path:
         keep_io_types=True,
         calibration_data={_input_name(source): sample.astype(np.float32)},
     )
-    onnx.save(_with_metadata(converted, source), str(target))
+    onnx.save(_with_metadata(_without_shape_record(converted), source), str(target))
     return target
+
+
+def _without_shape_record(model: onnx.ModelProto) -> onnx.ModelProto:
+    """`model` without its record of intermediate tensor shapes; the runtimes infer their own.
+
+    AutoCast records every dimension it cannot work out under the one name `unk`. ONNX Runtime
+    reads one name as one size, so its memory planner handed the buffer of a (batch, 2, anchors)
+    tensor to a (batch, 10, anchors) one and failed at run time.
+    """
+    del model.graph.value_info[:]
+    return model
 
 
 def to_int8(source: Path, target: Path, calibration: np.ndarray, settings: Int8Settings) -> Path:

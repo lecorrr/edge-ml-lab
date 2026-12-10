@@ -6,9 +6,11 @@ CUDA, so their stages record why they were skipped.
 
 from __future__ import annotations
 
+import ast
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from edgeml.vision import config, export, study
@@ -102,6 +104,24 @@ def test_export_writes_fp32_fp16_and_int8_with_qdq(finished: tuple[Path, list[st
         assert (
             export.metadata(Path(files[name])) == reference
         )  # ModelOpt drops it; export copies it
+
+
+def test_exported_files_run_in_onnx_runtime_as_written(finished: tuple[Path, list[str]]) -> None:
+    # With its graph optimisations off ONNX Runtime plans memory from the file's own shape record,
+    # as its CUDA provider does for the FP16 file: a wrong record fails here as it did there.
+    import onnxruntime
+
+    root, _ = finished
+    options = onnxruntime.SessionOptions()
+    options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_DISABLE_ALL
+    for group in stage(root, "export")["result"]["files"].values():
+        for path in group.values():
+            size = ast.literal_eval(export.metadata(Path(path))["imgsz"])
+            session = onnxruntime.InferenceSession(
+                path, options, providers=["CPUExecutionProvider"]
+            )
+            batch = np.random.default_rng(0).random((4, 3, *size), dtype=np.float32)
+            session.run(None, {session.get_inputs()[0].name: batch})
 
 
 def test_pruning_shrinks_the_model_and_training_keeps_it_small(
