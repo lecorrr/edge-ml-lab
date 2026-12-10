@@ -10,6 +10,7 @@ to the image.
 
 from __future__ import annotations
 
+import functools
 import math
 import time
 from collections.abc import Callable, Sequence
@@ -38,6 +39,8 @@ class Detector:
     ) -> None:
         if not weights.is_file():
             raise VisionError(f"{weights}: no such model file")
+        if weights.suffix == ".onnx" and device != "cpu":
+            _load_cuda_libraries()
         self.name = weights.name
         self.settings = settings
         self.backend = AutoBackend(
@@ -146,6 +149,18 @@ def without_crossed(
     return cleaned, (crossed & (best > conf)).sum()
 
 
+@functools.cache
+def _load_cuda_libraries() -> None:
+    """Load the CUDA libraries ONNX Runtime's CUDA provider links against, from the pip packages.
+
+    Torch loads only the ones it uses itself. Without cuRAND the provider cannot load, and ONNX
+    Runtime falls back to the CPU, which `_require_provider` turns into an error.
+    """
+    import onnxruntime
+
+    onnxruntime.preload_dlls(cuda=True, cudnn=True, msvc=False)
+
+
 def _require_provider(backend: AutoBackend, provider: str) -> None:
     """ONNX Runtime falls back to the CPU with only a warning; here that is an error."""
     session = getattr(backend, "session", None)
@@ -153,7 +168,10 @@ def _require_provider(backend: AutoBackend, provider: str) -> None:
         raise VisionError(f"{provider} requested, but this model does not run in ONNX Runtime")
     active = session.get_providers()[0]
     if active != provider:
-        raise VisionError(f"ONNX Runtime runs on {active}, not the requested {provider}")
+        raise VisionError(
+            f"ONNX Runtime runs on {active}, not the requested {provider} (with a GPU asked for,"
+            " its log above says what it could not load)"
+        )
 
 
 def predict(image: Image, mode: Mode, tiles: Detector, frame: Detector) -> Detections:

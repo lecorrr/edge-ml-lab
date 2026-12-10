@@ -1,6 +1,6 @@
 [project]
 name = "edgeml"
-version = "0.3.0rc5"
+version = "0.3.0rc6"
 description = "Models taken from training to measured deployment: sensor anomaly detection on microcontrollers, small-object detection on a GPU, measurement from one camera"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -36,7 +36,14 @@ vision = [
 ]
 # TensorRT for the desktop GPU. TensorRT 11 builds strongly typed networks only: precision comes from
 # the ONNX graph (ModelOpt AutoCast for FP16, Q/DQ nodes for INT8), not from builder flags.
-gpu = ["tensorrt-cu13==11.5.0.63; sys_platform == 'linux' and platform_machine == 'x86_64'"]
+# ONNX Runtime's CUDA provider also loads cuRAND, which torch's CUDA 13 wheels no longer bring:
+# onnxruntime-gpu's cuda and cudnn extras install the libraries it loads (ModelOpt pins its version),
+# and cuRAND is held to the CUDA 13.2 release that torch's other CUDA libraries come from.
+gpu = [
+    "tensorrt-cu13==11.5.0.63; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "onnxruntime-gpu[cuda,cudnn]; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "nvidia-curand==10.4.2.66; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
 geometry = ["opencv-python-headless==5.1.0.95"]
 
 [project.scripts]
@@ -86,7 +93,7 @@ files = ["src", "tests"]
 module = [
     "tensorflow.*", "tf_keras.*", "tensorflow_model_optimization.*", "ai_edge_litert.*",
     "tflite_micro.*", "albumentations.*", "tensorrt.*", "pycocotools.*", "torchvision.*",
-    "torch_pruning.*", "modelopt.*", "pynvml.*",
+    "torch_pruning.*", "modelopt.*", "pynvml.*", "onnxruntime.*",
 ]
 ignore_missing_imports = true
 

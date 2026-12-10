@@ -145,3 +145,25 @@ def test_a_scored_run_counts_the_crossed_boxes_of_its_timed_pass_only(
     assert scored.extra["crossed_boxes"] == 3  # one per image; the two warm-up frames not again
     reloaded, _ = score(variant, "m", MODES["full-640"], bench)  # from the saved detections
     assert reloaded.extra["crossed_boxes"] == 3
+
+
+@pytest.mark.parametrize(
+    ("suffix", "device", "loads"),
+    [(".onnx", "0", True), (".onnx", "cpu", False), (".engine", "0", False)],
+)
+def test_onnx_on_a_gpu_loads_the_cuda_libraries_before_its_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str, device: str, loads: bool
+) -> None:
+    events: list[str] = []
+    backend = FakeBackend(ONE_TO_MANY, end2end=False)
+
+    def make_backend(*_: object, **__: object) -> FakeBackend:
+        events.append("session")
+        return backend
+
+    monkeypatch.setattr(runtimes, "_load_cuda_libraries", lambda: events.append("cuda libraries"))
+    monkeypatch.setattr(runtimes, "AutoBackend", make_backend)
+    weights = tmp_path / f"fake{suffix}"
+    weights.write_bytes(b"")
+    Detector(weights, device, DetectorSettings())
+    assert events == (["cuda libraries", "session"] if loads else ["session"])

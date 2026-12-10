@@ -121,7 +121,7 @@ Edges and fits are nearly all the error: the real camera and pose instead of the
 Python 3.12 and [uv](https://docs.astral.sh/uv/); everything else is pinned in `uv.lock`. The sensors track trains on the CPU: its models are tiny, and CPU runs reproduce the recorded numbers.
 
 ```bash
-uv sync --locked --all-extras   # the gpu extra (TensorRT) needs Linux x86-64; CI installs the others
+uv sync --locked --all-extras   # the gpu extra (TensorRT, ONNX Runtime's CUDA libraries) needs Linux x86-64; CI installs the others
 make check            # format, lint, mypy --strict, tests (two run whole studies on stand-in datasets)
 make data             # SKAB, checked file by file
 make study            # the full sensors study: about 45 minutes on 2 CPU cores, or the "sensors study" workflow

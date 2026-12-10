@@ -1,4 +1,5 @@
-"""The TensorRT path on a real GPU: FP32, FP16 and INT8 engines from a tiny untrained model.
+"""The GPU paths on a real GPU, with a tiny untrained model: TensorRT engines in FP32, FP16 and
+INT8, and ONNX Runtime's CUDA provider.
 
 CI has no GPU, so these skip there; `make check-gpu` runs them on the desktop and fails instead
 of skipping when the GPU or TensorRT is missing.
@@ -76,6 +77,16 @@ def test_an_fp32_engine_matches_pytorch(tiny: tuple[Path, Path]) -> None:
     engine_file = build(fp32)
     reference = Detector(weights, "0", settings()).detect(frames())
     found = Detector(engine_file, "0", settings()).detect(frames())
+    for a, b in zip(reference, found, strict=True):
+        top = min(len(a), len(b), 20)
+        np.testing.assert_allclose(np.sort(a.scores)[-top:], np.sort(b.scores)[-top:], atol=2e-3)
+
+
+def test_onnx_runtime_runs_on_cuda_and_matches_pytorch(tiny: tuple[Path, Path]) -> None:
+    weights, fp32 = tiny
+    reference = Detector(weights, "0", settings()).detect(frames())
+    # Refused unless the CUDA provider really runs it: no quiet fallback to the CPU.
+    found = Detector(fp32, "0", settings(), "CUDAExecutionProvider").detect(frames())
     for a, b in zip(reference, found, strict=True):
         top = min(len(a), len(b), 20)
         np.testing.assert_allclose(np.sort(a.scores)[-top:], np.sort(b.scores)[-top:], atol=2e-3)

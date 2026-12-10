@@ -63,7 +63,7 @@ TensorRT 11 builds strongly typed networks only: its FP16 and INT8 builder flags
 - **INT8 quantisation-aware**: Ultralytics' QAT (ModelOpt fake quantisation, ranges calibrated once and held), three epochs at a low learning rate with mosaic off; the export carries the learned Q/DQ nodes. QAT needs CUDA: on a CPU, YOLO26's SPPF pools through `F.max_pool2d` instead of its `MaxPool2d` module, so that module's quantiser never sees data and the export refuses it.
 - **Structured pruning**: Torch-Pruning removes 30% of the channels by group L2 magnitude, rounded to multiples of 8. Each C3k2 block's first convolution, whose output `chunk()` splits in two, is first replaced by two convolutions with the same weights (the output is unchanged), and the attention blocks and the head keep their widths. Removing channels makes every layer that reads them cheaper; zeroing individual weights would not.
 
-One ONNX file per variant, with a dynamic batch, feeds ONNX Runtime (CPU, CUDA) and TensorRT. Engines are built for 640x640 inputs and batches of 1 to 16 (optimised for 8), so one engine runs a whole frame or all of its tiles. Every backend loads through Ultralytics' AutoBackend and receives the same letterboxed tensor; ONNX Runtime falling back to the CPU when CUDA was asked for is an error here, not a warning.
+One ONNX file per variant, with a dynamic batch, feeds ONNX Runtime (CPU, CUDA) and TensorRT. Engines are built for 640x640 inputs and batches of 1 to 16 (optimised for 8), so one engine runs a whole frame or all of its tiles. Every backend loads through Ultralytics' AutoBackend and receives the same letterboxed tensor; ONNX Runtime falling back to the CPU when CUDA was asked for is an error here, not a warning. Its CUDA provider links against cuRAND, which torch's CUDA 13 wheels no longer install: the gpu extra adds it, and the CUDA libraries are loaded from the pip packages before an ONNX Runtime session starts on the GPU.
 
 The post-processing is shared as well. YOLO26 regresses each box's four side distances directly, and only anchors matched to an object learn them, so a weak anchor can put a box's right side left of its left side. Such a box covers nothing: it is removed before NMS and counted, and the report names every run where that happened. Ultralytics would report these boxes and SAHI drops them after its NMS. Ultralytics' NMS also gives up after 2 s plus 50 ms per image and returns no boxes for the rest of the batch; that limit is off here, so a slow CPU run cannot score empty images. A box with NaN or infinite sides is an overflow, not a weak anchor, and stops the run: clipping to the image would otherwise turn infinity into an image edge.
 
@@ -72,7 +72,7 @@ The deployed variant is the fastest on the GPU whose val AP is within 1.0 point 
 ## Running it
 
 ```bash
-uv sync --locked --all-extras   # the gpu extra brings TensorRT 11 for CUDA 13
+uv sync --locked --all-extras   # the gpu extra: TensorRT 11 and ONNX Runtime's CUDA libraries
 make check                      # lint, types, tests (the GPU tests skip without a GPU)
 make check-gpu                  # TensorRT FP32, FP16 and INT8 on this machine's GPU
 make vision-smoke               # every stage, a sliver of data: about half an hour
