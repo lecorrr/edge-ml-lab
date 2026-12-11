@@ -7,7 +7,7 @@ running the model again; the timing recorded with them is the one measured when 
 from __future__ import annotations
 
 import gc
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -17,7 +17,16 @@ import torch
 from edgeml.vision.config import DetectorSettings, Mode
 from edgeml.vision.contracts import Detections, VisionError
 from edgeml.vision.evaluate import Evaluation, evaluate
-from edgeml.vision.runtimes import Detector, Image, cuda_sync, predict, run_timed, warm_up
+from edgeml.vision.quiet import Probe, wait_for_quiet
+from edgeml.vision.runtimes import (
+    Detector,
+    Image,
+    Timed,
+    cuda_sync,
+    predict,
+    run_timed,
+    warm_up,
+)
 from edgeml.vision.selection import Scored
 from edgeml.vision.store import Paths, load_detections, save_detections
 from edgeml.vision.visdrone import Sample
@@ -75,6 +84,7 @@ def score(variant: Variant, model: str, mode: Mode, bench: Bench) -> tuple[Score
         "device": meta["device"],
         # Files saved before this count existed hold none: the detections contract refused them.
         "crossed_boxes": int(meta.get("crossed_boxes", 0)),
+        "machine": meta.get("machine"),  # how busy the CPU was; None for files saved before
     }
     variant_key = f"{variant.key}-{bench.head}"
     scored = Scored(
@@ -98,10 +108,10 @@ def _run(variant: Variant, mode: Mode, bench: Bench) -> tuple[list[Detections], 
     def infer(image: Image) -> Detections:
         return predict(image, mode, tiles, frame)
 
-    warm_up(images[: bench.warmup], infer, sync)
+    warm_up([s.image for s in warmup_samples(bench.samples, bench.warmup)], infer, sync)
     # The warm-up frames are scored again in the timed pass: count their boxes there only.
     warmup_crossed = sum(d.crossed for d in detectors)
-    timed = run_timed(images, infer, sync)
+    timed, machine = timed_on_quiet_machine(images, infer, sync)
     meta = {
         "images": len(bench.samples),
         "latency": asdict(timed.latency),
@@ -110,8 +120,38 @@ def _run(variant: Variant, mode: Mode, bench: Bench) -> tuple[list[Detections], 
         "settings": asdict(settings),
         "device": _device_name(tiles.device),
         "crossed_boxes": sum(d.crossed for d in detectors) - warmup_crossed,
+        "machine": machine,
     }
     return timed.detections, meta
+
+
+def warmup_samples(samples: Sequence[Sample], count: int) -> list[Sample]:
+    """The first `count` samples and one more of each image size they leave out; none if 0.
+
+    One image's tiles go in one batch, so every image size is its own input shape, and a
+    backend's first call with a new shape (cuDNN's algorithm search, ONNX Runtime's memory
+    plan) must not land in the timed pass.
+    """
+    if count == 0:
+        return []
+    chosen = list(samples[:count])
+    sizes = {(s.truth.width, s.truth.height) for s in chosen}
+    for sample in samples[count:]:
+        size = (sample.truth.width, sample.truth.height)
+        if size not in sizes:
+            sizes.add(size)
+            chosen.append(sample)
+    return chosen
+
+
+def timed_on_quiet_machine(
+    images: Sequence[Path], infer: Callable[[Image], Detections], sync: Callable[[], None]
+) -> tuple[Timed, dict[str, float | None]]:
+    """`run_timed` once the machine is quiet, with how busy it was before and during."""
+    quiet = wait_for_quiet()
+    probe = Probe.start()
+    timed = run_timed(images, infer, sync)
+    return timed, {"waited_s": quiet.waited_s, "busy_before": quiet.busy_share, **probe.stop()}
 
 
 def _device_name(device: torch.device) -> str:

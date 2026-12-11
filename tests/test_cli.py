@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from edgeml import __version__
+from edgeml import __version__, cli
 from edgeml.cli import EXIT_FAILED, EXIT_OK, file_name, main
 from edgeml.sensors import skab
 
@@ -77,3 +77,14 @@ def test_export_needs_a_finished_run(tmp_path: Path, capsys: pytest.CaptureFixtu
     (tmp_path / "record.json").write_text('{"name": "sensors-study"}')
     assert main(["sensors", "export", "--run", str(tmp_path)]) == EXIT_FAILED
     assert "has not finished" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("before", "after"), [("0", "500"), ("800", "800")])
+def test_the_study_asks_to_be_stopped_before_the_desktop(
+    tmp_path: Path, before: str, after: str
+) -> None:
+    setting = tmp_path / "oom_score_adj"
+    setting.write_text(before + "\n")
+    assert cli.stopped_first_if_memory_runs_out(setting)
+    assert setting.read_text().strip() == after  # a higher value already set is kept
+    assert not cli.stopped_first_if_memory_runs_out(tmp_path / "missing")  # not Linux

@@ -36,7 +36,7 @@ The official MATLAB toolkit computes VOC-style AP and averages classes weighted 
 
 Matching is done once per image; the 95% intervals come from resampling test-dev images (bootstrap), reweighting the matched detections rather than matching again. Differences between two rows use a paired bootstrap over the same resampled images.
 
-Latency is per frame, from decoded pixels to final detections: letterboxing, every model call, NMS, tile merging, with the GPU synchronised before each clock reading. JPEG decoding is left out (a camera pipeline hands over decoded frames), and the first frames run once untimed.
+Latency is per frame, from decoded pixels to final detections: letterboxing, every model call, NMS, tile merging, with the GPU synchronised before each clock reading. JPEG decoding is left out (a camera pipeline hands over decoded frames). Before timing, the first frames run once untimed, plus one frame of every other image size in the split: one image's tiles go in one batch, so each image size is its own input shape, and a backend's first call with a new shape (cuDNN's algorithm search, ONNX Runtime's memory plan) is a one-off cost a camera with a fixed resolution pays once. Then the scorer waits, for up to a minute, until less than 10% of the machine's CPU is busy, and records how busy the CPU was before and during the timed pass; the report names every run timed on a busy machine. In the smoke study, ONNX Runtime on the CPU timed ten times slower straight after the TensorRT builds than a minute later.
 
 ## What is compared
 
@@ -80,6 +80,8 @@ make vision-study               # the full study, resumable
 ```
 
 The study writes to `runs/vision-<profile>/`: `stages/<stage>.json` records each finished stage with its git commit, configuration, library versions, GPU and driver; `train/` holds the Ultralytics runs; `variants/` the ONNX and engine files; `detections/` every scored run's detections, so scores and intervals can be recomputed without the GPU; `report.md` the tables. After an interruption, run the same command again: finished stages are skipped, a training run resumes from its last epoch, an engine is reused only if its header records the hash of the ONNX file it is built from, and scored runs load their saved detections. Engine files are written to a neighbour and renamed into place, so a power cut never leaves half of one. Starting with other settings in the same directory is refused.
+
+Each training run trains in a process of its own. Ultralytics forks its data-loading workers from the training process (8 for training and up to 16 for validation, all alive for the whole run), and each worker comes to copy part of that process's memory; run after run in one process, the full study's second run took a 32 GB desktop to the end of its RAM and swap within 13 minutes. The study also asks Linux to stop it before the desktop's programs if memory runs out (`oom_score_adj` 500, inherited by the workers): a stopped study resumes, a frozen desktop has to be reset. Other memory-hungry programs (containers, a browser with many tabs) are best closed while it trains.
 
 ## On another GPU or a Jetson
 

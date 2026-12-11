@@ -1,5 +1,5 @@
 """The GPU paths on a real GPU, with a tiny untrained model: TensorRT engines in FP32, FP16 and
-INT8, and ONNX Runtime's CUDA provider.
+INT8, and ONNX Runtime's CUDA provider, for both heads.
 
 CI has no GPU, so these skip there; `make check-gpu` runs them on the desktop and fails instead
 of skipping when the GPU or TensorRT is missing.
@@ -100,6 +100,27 @@ def test_onnx_runtime_runs_on_cuda_and_matches_pytorch(tiny: tuple[Path, Path], 
     # The FP16 file is where ONNX Runtime's CUDA provider once failed: two full batches of four.
     half = Detector(fp16, "0", settings(), "CUDAExecutionProvider").detect(frames(8))
     assert len(half) == 8
+
+
+def test_the_nms_free_head_runs_in_tensorrt_and_onnx_runtime_cuda(
+    tiny: tuple[Path, Path],
+) -> None:
+    # The study picks the head from val scores, so the one-to-one head may reach the GPU too.
+    weights, fp32_nms = tiny
+    fp32 = export.to_onnx(weights, fp32_nms.with_name("e2e-fp32.onnx"), SIZE, True, max_det=50)
+    sample = np.random.default_rng(1).random((8, 3, SIZE, SIZE), dtype=np.float32)
+    fp16 = export.to_fp16(fp32, fp32.with_name("e2e-fp16.onnx"), sample[:1])
+    int8 = export.to_int8(
+        fp32,
+        fp32.with_name("e2e-int8.onnx"),
+        sample,
+        export.Int8Settings("entropy", keep_head_float=True),
+    )
+    nms_free = replace(settings(), end2end=True)
+    for onnx_file in (fp32, fp16, int8):
+        assert len(Detector(build(onnx_file), "0", nms_free).detect(frames(8))) == 8
+    found = Detector(fp16, "0", nms_free, "CUDAExecutionProvider").detect(frames(8))
+    assert len(found) == 8
 
 
 def test_fp16_and_int8_engines_build_and_run(tiny: tuple[Path, Path], fp16: Path) -> None:

@@ -22,8 +22,8 @@ import numpy as np
 import torch
 
 from edgeml import runs
-from edgeml.vision import export, report, ultra, visdrone, yolo_data
-from edgeml.vision.bench import Bench, Variant, score
+from edgeml.vision import export, quiet, report, ultra, visdrone, yolo_data
+from edgeml.vision.bench import Bench, Variant, score, timed_on_quiet_machine, warmup_samples
 from edgeml.vision.boxes import areas
 from edgeml.vision.config import MODES, Fit, Mode, StudyConfig
 from edgeml.vision.contracts import VisionError
@@ -31,7 +31,7 @@ from edgeml.vision.evaluate import Evaluation, paired_difference
 from edgeml.vision.prune import prune_checkpoint
 from edgeml.vision.selection import Scored, fastest_within, most_accurate
 from edgeml.vision.store import Paths, read_json, write_json
-from edgeml.vision.train import TrainSpec, train
+from edgeml.vision.train import TrainSpec, train_in_own_process
 
 STAGES = (
     "data",
@@ -195,6 +195,7 @@ def _scored(context: Context, bench: Bench, jobs: Sequence[Job]) -> list[tuple[S
             f"{bench.split} {scored.key}: AP {scored.ap:.2f},"
             f" AP small {scored.metrics['ap_small']:.2f}, {scored.median_ms:.1f} ms per frame"
             + (f", {crossed} boxes with crossed sides removed" if crossed else "")
+            + (", timed on a busy machine" if quiet.busy(scored.extra["machine"]) else "")
         )
     return list(found.values())
 
@@ -270,7 +271,7 @@ def stage_train(context: Context) -> dict[str, Any]:
     results = {}
     for spec in training_plan(context):
         context.log(f"train {spec.name}: {spec.epochs} epochs on {spec.data.parent.name}")
-        results[spec.name] = asdict(train(spec, context.paths.train, context.device))
+        results[spec.name] = asdict(train_in_own_process(spec, context.paths.train, context.device))
     return {"runs": results}
 
 
@@ -316,7 +317,7 @@ def stage_prune(context: Context) -> dict[str, Any]:
     context.log(f"pruned {c.prune_ratio:.0%}: {facts.macs_before:,} -> {facts.macs_after:,} MACs")
     tiles = Path(context.result("data")["tiles_yaml"])
     spec = _spec(context, "n-pruned", start, tiles, c.pruned, keep_architecture=True)
-    result = train(spec, context.paths.train, context.device)
+    result = train_in_own_process(spec, context.paths.train, context.device)
     return {"facts": asdict(facts), "runs": {"n-pruned": asdict(result)}}
 
 
@@ -330,7 +331,9 @@ def _train_qat(context: Context) -> dict[str, Any]:  # pragma: no cover (needs C
     student = context.weights(context.result("modes")["student"])
     tiles = Path(context.result("data")["tiles_yaml"])
     spec = _spec(context, "n-qat", student, tiles, context.config.qat, qat=True)
-    return {"runs": {"n-qat": asdict(train(spec, context.paths.train, context.device))}}
+    return {
+        "runs": {"n-qat": asdict(train_in_own_process(spec, context.paths.train, context.device))}
+    }
 
 
 # Stage: export ---------------------------------------------------------------------------------
@@ -522,7 +525,7 @@ def stage_compare(context: Context) -> dict[str, Any]:
 def stage_sahi(context: Context) -> dict[str, Any]:
     """SAHI's own pipeline against the batched tiler: same weights, same images, NMS head."""
     from edgeml.vision.evaluate import evaluate
-    from edgeml.vision.runtimes import cuda_sync, run_timed, warm_up
+    from edgeml.vision.runtimes import cuda_sync, warm_up
     from edgeml.vision.sahi_ref import SahiDetector
 
     c, student = context.config, context.result("modes")["student"]
@@ -537,12 +540,18 @@ def stage_sahi(context: Context) -> dict[str, Any]:
         def infer(image: np.ndarray, size: int = batch) -> Any:
             return sahi.predict(image, mode.tile or c.slices.tile, mode.overlap, size)
 
-        images = [s.image for s in bench.samples]
-        warm_up(images[: c.warmup], infer, sync)
-        timed = run_timed(images, infer, sync)
+        warm_up([s.image for s in warmup_samples(bench.samples, c.warmup)], infer, sync)
+        timed, machine = timed_on_quiet_machine([s.image for s in bench.samples], infer, sync)
         metrics = evaluate([s.truth for s in bench.samples], timed.detections).metrics()
-        rows[f"sahi-batch{batch}"] = {"metrics": metrics, "latency": asdict(timed.latency)}
-        context.log(f"SAHI batch {batch}: AP {metrics['ap']:.2f}, {timed.latency.median_ms:.1f} ms")
+        rows[f"sahi-batch{batch}"] = {
+            "metrics": metrics,
+            "latency": asdict(timed.latency),
+            "machine": machine,
+        }
+        context.log(
+            f"SAHI batch {batch}: AP {metrics['ap']:.2f}, {timed.latency.median_ms:.1f} ms"
+            + (", timed on a busy machine" if quiet.busy(machine) else "")
+        )
     return {"images": len(bench.samples), "rows": rows}
 
 

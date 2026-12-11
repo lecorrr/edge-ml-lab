@@ -39,6 +39,7 @@ src/edgeml/
     tiling.py          core: the tile grid (SAHI's), tile detections back into the frame
     evaluate.py        core: COCO-style AP equal to pycocotools', bootstrap and paired intervals
     timing.py          core: latency summaries
+    quiet.py           core: how busy the CPU is (/proc/stat); timing waits for a quiet machine
     selection.py       core: the rules that choose mode, head, student and deployed variant
     report.py          core: results as Markdown tables
     config.py          core: settings, inference modes, the full and smoke profiles
@@ -46,7 +47,7 @@ src/edgeml/
     yolo_data.py       adapter: whole-frame and native-resolution tile datasets for Ultralytics
     ultra.py           adapter: the only import path for Ultralytics; pinned pretrained weights
     augment.py         adapter: the Albumentations pipeline
-    train.py           adapter: Ultralytics training, resumable; the trainer that keeps a pruned model
+    train.py           adapter: Ultralytics training, resumable, each run in its own process; the trainer that keeps a pruned model
     prune.py           adapter: Torch-Pruning on YOLO26
     export.py          adapter: ONNX, ModelOpt FP16 AutoCast and INT8 Q/DQ
     engine.py          adapter: TensorRT 11 engines (GPU only)

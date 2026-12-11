@@ -19,6 +19,7 @@ firmware/esp32s3/sdkconfig.old
 __pycache__/
 *.egg-info/
 .coverage
+.coverage.*
 coverage.xml
 htmlcov/
 .pytest_cache/

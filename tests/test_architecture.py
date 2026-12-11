@@ -54,6 +54,7 @@ CORE = (
     "edgeml.vision.report",
     "edgeml.vision.selection",
     "edgeml.vision.tiling",
+    "edgeml.vision.quiet",
     "edgeml.vision.timing",
 )
 

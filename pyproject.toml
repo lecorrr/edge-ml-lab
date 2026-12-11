@@ -1,6 +1,6 @@
 [project]
 name = "edgeml"
-version = "0.3.0rc7"
+version = "0.3.0rc9"
 description = "Models taken from training to measured deployment: sensor anomaly detection on microcontrollers, small-object detection on a GPU, measurement from one camera"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -132,6 +132,10 @@ source = ["src"]
 # TensorRT needs an NVIDIA GPU, which CI does not have; `make check-gpu` runs it on the desktop.
 # The study's CUDA-only paths are marked `pragma: no cover (needs CUDA)` for the same reason.
 omit = ["src/edgeml/vision/engine.py"]
+# The study trains each run in a spawned process; measure the code that runs there too.
+concurrency = ["thread", "multiprocessing"]
+parallel = true
+sigterm = true
 
 [tool.coverage.report]
 fail_under = 94  # today's number; it only moves up

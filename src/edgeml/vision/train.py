@@ -2,15 +2,21 @@
 
 A run lives in runs_dir/<name>. It is finished when done.json exists; otherwise a last.pt that
 still holds its optimizer state is resumed where it stopped, and anything else starts over.
+The study trains each run in a process of its own (`train_in_own_process`).
 """
 
 from __future__ import annotations
 
 import csv
 import json
+import multiprocessing
+import os
 import shutil
+import signal
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from multiprocessing.process import BaseProcess
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +27,8 @@ from edgeml.vision.contracts import VisionError
 from edgeml.vision.ultra import YOLO, DetectionTrainer
 
 DONE = "done.json"
+SELF_STOP_S = 5.0  # a stopped child may already have its own Ctrl+C: time to act on it alone
+STOP_GRACE_S = 120.0  # then, after one from us, time to close its workers and exit
 
 
 @dataclass(frozen=True)
@@ -75,10 +83,65 @@ class KeepArchitectureTrainer(DetectionTrainer):  # type: ignore[misc]
         return weights
 
 
+def train_in_own_process(
+    spec: TrainSpec, runs_dir: Path, device: str, plots: bool = False
+) -> TrainResult:
+    """`train` in a fresh process, so that nothing one run leaves behind reaches the next.
+
+    Ultralytics forks its data-loading workers from the training process, and each worker comes
+    to copy part of that process's memory. Run after run in one process, the full study's second
+    run took the desktop to the end of its RAM and swap within 13 minutes. In a process of its
+    own, every run starts as small as the first, and all it held is freed when it exits.
+    """
+    run_in_own_process(train, (spec, runs_dir, device, plots), f"training run {spec.name}")
+    return finished(runs_dir / spec.name)
+
+
+def run_in_own_process(target: Callable[..., object], args: tuple[Any, ...], label: str) -> None:
+    """Call `target(*args)` in a fresh Python process and wait; a failure there is an error here.
+
+    If this process is stopped while it waits (Ctrl+C, or SIGINT from pkill), the child is
+    stopped the same way first, so a training run closes its workers and keeps its last epoch.
+    """
+    child = multiprocessing.get_context("spawn").Process(target=target, args=args, name=label)
+    child.start()
+    try:
+        child.join()
+    except BaseException:
+        stop(child)
+        raise
+    code = child.exitcode
+    if code != 0:
+        how = f"was killed by signal {-code}" if code is not None and code < 0 else f"exited {code}"
+        raise VisionError(f"{label} {how} in its own process; its output is above")
+
+
+def stop(child: BaseProcess) -> None:
+    """Stop a child as Ctrl+C would, then harder if it does not exit in time."""
+    child.join(SELF_STOP_S)
+    if child.is_alive() and child.pid is not None:
+        os.kill(child.pid, signal.SIGINT)
+        child.join(STOP_GRACE_S)
+    if child.is_alive():
+        child.terminate()
+        child.join(10)
+    if child.is_alive():
+        child.kill()
+        child.join()
+
+
+def finished(run: Path) -> TrainResult:
+    """What `train` recorded in the run's done.json."""
+    done = run / DONE
+    if not done.is_file():
+        raise VisionError(f"{run}: training ended without writing {DONE}")
+    return TrainResult(**json.loads(done.read_text()))
+
+
 def train(spec: TrainSpec, runs_dir: Path, device: str, plots: bool = False) -> TrainResult:
     run = runs_dir / spec.name
     if (run / DONE).is_file():
-        return TrainResult(**json.loads((run / DONE).read_text()))
+        return finished(run)
     started = time.monotonic()
     last, best = run / "weights" / "last.pt", run / "weights" / "best.pt"
     trainer = KeepArchitectureTrainer if spec.keep_architecture else None
