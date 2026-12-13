@@ -177,7 +177,9 @@ def _vision_study(args: argparse.Namespace) -> int:
     commit = git_state()
     log(f"edgeml {__version__}, commit {commit['commit']}, uncommitted changes: {commit['dirty']}")
     if stopped_first_if_memory_runs_out():
-        log(f"if memory runs out, Linux stops this study first (oom_score_adj {OOM_SCORE_ADJ})")
+        log(
+            f"oom_score_adj {OOM_SCORE_ADJ}: if the kernel's OOM killer runs, this study goes first"
+        )
     study.run_study(study.Context(settings, paths, log), args.until)
     return EXIT_OK
 
@@ -186,9 +188,10 @@ OOM_SCORE_ADJ = 500  # above a browser's tabs (300), so the study goes before th
 
 
 def stopped_first_if_memory_runs_out(path: Path = Path("/proc/self/oom_score_adj")) -> bool:
-    """Ask Linux to stop this process, and the workers that inherit the setting, before the
-    desktop's programs if memory runs out: a stopped study resumes, a frozen desktop must be
-    reset. False where Linux offers no such setting. A higher value already set is kept."""
+    """Ask the kernel's OOM killer to end this process, and the workers that inherit the
+    setting, before the desktop's programs: a stopped study resumes. Only the kernel's killer
+    reads it, and it may act only after the desktop has stalled; systemd-oomd ignores it. False
+    where Linux offers no such setting. A higher value already set is kept."""
     try:
         current = int(path.read_text())
     except FileNotFoundError:

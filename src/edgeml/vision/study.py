@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import platform
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -182,22 +182,31 @@ def _now() -> str:
     return datetime.now(tz=UTC).isoformat(timespec="seconds")
 
 
-def _scored(context: Context, bench: Bench, jobs: Sequence[Job]) -> list[tuple[Scored, Evaluation]]:
-    """Score each job once, in order; a job that repeats an earlier one is not scored again."""
-    found: dict[str, tuple[Scored, Evaluation]] = {}
+def _scored(
+    context: Context, bench: Bench, jobs: Sequence[Job], keep: Collection[str] = frozenset()
+) -> tuple[list[Scored], dict[str, Evaluation]]:
+    """Score each job once, in order; a job that repeats an earlier one is not scored again.
+
+    Every job gets a row; only the keys in `keep` also keep their evaluation, since one holds
+    every scored detection's matches at all ten IoU thresholds.
+    """
+    rows: dict[str, Scored] = {}
+    kept: dict[str, Evaluation] = {}
     for model, variant, mode in jobs:
         scored, evaluation = score(variant, model, mode, bench)
-        if scored.key in found:
-            continue
-        found[scored.key] = (scored, evaluation)
-        crossed = scored.extra["crossed_boxes"]
-        context.log(
-            f"{bench.split} {scored.key}: AP {scored.ap:.2f},"
-            f" AP small {scored.metrics['ap_small']:.2f}, {scored.median_ms:.1f} ms per frame"
-            + (f", {crossed} boxes with crossed sides removed" if crossed else "")
-            + (", timed on a busy machine" if quiet.busy(scored.extra["machine"]) else "")
-        )
-    return list(found.values())
+        if scored.key not in rows:
+            rows[scored.key] = scored
+            if scored.key in keep:
+                kept[scored.key] = evaluation
+            crossed = scored.extra["crossed_boxes"]
+            context.log(
+                f"{bench.split} {scored.key}: AP {scored.ap:.2f},"
+                f" AP small {scored.metrics['ap_small']:.2f}, {scored.median_ms:.1f} ms per frame"
+                + (f", {crossed} boxes with crossed sides removed" if crossed else "")
+                + (", timed on a busy machine" if quiet.busy(scored.extra["machine"]) else "")
+            )
+        del evaluation  # gone before the next job builds its own
+    return list(rows.values()), kept
 
 
 # Stage: data -----------------------------------------------------------------------------------
@@ -287,15 +296,15 @@ def stage_modes(context: Context) -> dict[str, Any]:
     jobs.append(("n-full-s0", pt("n-full-s0"), MODES["full-1280"]))
     tile_modes = ("full-640", "tiles-640", "tiles-640+full")
     jobs += [("n-tiles", pt("n-tiles"), MODES[m]) for m in tile_modes]
-    rows = [s for s, _ in _scored(context, bench, jobs)]
+    rows, _ = _scored(context, bench, jobs)
     mode = most_accurate([r for r in rows if r.model == "n-tiles"]).mode
     rivals = [(m, pt(m), MODES[mode]) for m in ("s-tiles", "n-tiles-distilled")]
-    rows += [s for s, _ in _scored(context, bench, rivals)]
+    rows += _scored(context, bench, rivals)[0]
     students = [r for r in rows if r.mode == mode and r.model in {"n-tiles", "n-tiles-distilled"}]
     with_nms = most_accurate(students)
     nms_free_bench = context.bench("val", end2end=True, limit=c.val_images)
     job = (with_nms.model, pt(with_nms.model), MODES[mode])
-    nms_free = _scored(context, nms_free_bench, [job])[0][0]
+    (nms_free,), _ = _scored(context, nms_free_bench, [job])
     rows.append(nms_free)
     end2end = most_accurate([with_nms, nms_free]) is nms_free
     return {
@@ -509,7 +518,7 @@ def stage_compare(context: Context) -> dict[str, Any]:
     bench = context.bench("val", bool(modes["end2end"]), c.val_images)
     mode = MODES[modes["mode"]]
     jobs = [(model, variant, mode) for model, variant in deployment_variants(context)]
-    rows = [s for s, _ in _scored(context, bench, jobs)]
+    rows, _ = _scored(context, bench, jobs)
     reference = next(
         r for r in rows if r.model == modes["student"] and r.variant.startswith("pt-fp32")
     )
@@ -531,7 +540,7 @@ def stage_sahi(context: Context) -> dict[str, Any]:
     c, student = context.config, context.result("modes")["student"]
     mode = MODES["tiles-640"]
     bench = context.bench("val", end2end=False, limit=c.sahi_images)
-    mine = _scored(context, bench, [(student, context.pytorch(student), mode)])[0][0]
+    (mine,), _ = _scored(context, bench, [(student, context.pytorch(student), mode)])
     sahi = SahiDetector(context.weights(student), context.device, bench.settings)
     sync = cuda_sync(torch.device("cuda" if context.gpu else "cpu"))
     rows: dict[str, Any] = {"tiler": asdict(mine)}
@@ -568,22 +577,34 @@ def stage_test(context: Context) -> dict[str, Any]:
         ("n-tiles", pt("n-tiles"), MODES["full-640"]),
     ]
     jobs += [(m, pt(m), mode) for m in ("n-tiles", "s-tiles", "n-tiles-distilled")]
-    trained = _scored(context, context.bench("test", False, c.test_images), jobs)
+    needed = _resampled(mode, choices)
+    trained_bench = context.bench("test", False, c.test_images)
+    trained, evaluations = _scored(context, trained_bench, jobs, needed)
     deploy = [(m, v, mode) for m, v in deployment_variants(context)]
-    deployed = _scored(
-        context, context.bench("test", bool(modes["end2end"]), c.test_images), deploy
-    )
-    found = {s.key: (s, e) for s, e in trained + deployed}
-    interval_keys = (choices["reference"], choices["deployed"], FULL_FRAME_BASELINE)
+    deployed_bench = context.bench("test", bool(modes["end2end"]), c.test_images)
+    # A key scored in both lists reads the same detections file: its first evaluation serves.
+    deployed, more = _scored(context, deployed_bench, deploy, needed.difference(evaluations))
+    evaluations |= more
     return {
-        "rows": [asdict(s) for s, _ in trained + deployed],
-        "differences": _differences(found, _comparisons(mode, choices), c.bootstrap),
+        "rows": [asdict(s) for s in trained + deployed],
+        "differences": _differences(evaluations, _comparisons(mode, choices), c.bootstrap),
         "intervals": {
-            key: found[key][1].bootstrap(np.random.default_rng(0), c.bootstrap)
-            for key in dict.fromkeys(interval_keys)
-            if key in found
+            key: evaluations[key].bootstrap(np.random.default_rng(0), c.bootstrap)
+            for key in _interval_keys(choices)
+            if key in evaluations
         },
     }
+
+
+def _interval_keys(choices: dict[str, Any]) -> tuple[str, ...]:
+    """Test rows that get a bootstrap interval of their own."""
+    return tuple(dict.fromkeys((choices["reference"], choices["deployed"], FULL_FRAME_BASELINE)))
+
+
+def _resampled(mode: Mode, choices: dict[str, Any]) -> frozenset[str]:
+    """Test rows whose evaluation a comparison or an interval resamples."""
+    compared = (key for pair in _comparisons(mode, choices).values() for key in pair)
+    return frozenset(compared).union(_interval_keys(choices))
 
 
 def _comparisons(mode: Mode, choices: dict[str, Any]) -> dict[str, tuple[str, str]]:
@@ -602,12 +623,12 @@ def _comparisons(mode: Mode, choices: dict[str, Any]) -> dict[str, tuple[str, st
 
 
 def _differences(
-    found: dict[str, tuple[Scored, Evaluation]], pairs: dict[str, tuple[str, str]], replicates: int
+    evaluations: dict[str, Evaluation], pairs: dict[str, tuple[str, str]], replicates: int
 ) -> dict[str, Any]:
     result = {}
     for name, (a, b) in pairs.items():
-        if a in found and b in found and a != b:
-            change, interval = paired_difference(found[a][1], found[b][1], 0, replicates)
+        if a in evaluations and b in evaluations and a != b:
+            change, interval = paired_difference(evaluations[a], evaluations[b], 0, replicates)
             result[name] = {"from": a, "to": b, "ap_change": change, "interval": interval}
     return result
 

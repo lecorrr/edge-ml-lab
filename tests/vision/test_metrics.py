@@ -185,3 +185,42 @@ def test_truth_and_detections_inside_ignored_regions_are_not_scored() -> None:
     result = ev.evaluate([truth], [inside_only])
     assert result.scored[(0, "all")].scores.size == 0
     assert result.metrics()["ap"] == 0.0
+
+
+def test_an_image_scores_its_500_best_detections_across_classes() -> None:
+    # The toolkit's calcAccuracy.m keeps an image's first 500 detections before it splits them by
+    # class, so a class whose detections all rank below 500 others is not scored at all.
+    truth = Truth(
+        "a",
+        1000,
+        1000,
+        np.array([[10.0, 10, 50, 50], [500, 500, 540, 540]]),
+        np.array([0, 1]),
+        NO_REGIONS,
+    )
+    corners = np.column_stack([np.arange(500) % 20 * 20.0 + 600, np.arange(500) // 20 * 20.0])
+    misses = np.column_stack([corners, corners + 10])
+    boxes = np.vstack([misses, [[500.0, 500, 540, 540]]])
+    scores = np.concatenate([np.full(500, 0.9), [0.5]])
+    classes = np.concatenate([np.zeros(500, dtype=np.int64), [1]])
+    result = ev.evaluate([truth], [Detections.of(boxes, scores, classes)])
+    assert result.scored[(1, "all")].scores.size == 0
+    assert result.metrics()["ap_people"] == 0.0
+
+
+def test_detections_in_ignored_regions_do_not_count_toward_the_500() -> None:
+    # The toolkit drops them first (dropObjectsInIgr.m), then takes the first 500.
+    truth = Truth(
+        "a",
+        1000,
+        1000,
+        np.array([[500.0, 500, 540, 540]]),
+        np.array([0]),
+        np.array([[0.0, 0, 300, 300]]),
+    )
+    corners = np.column_stack([np.arange(500) % 25 * 10.0, np.arange(500) // 25 * 10.0])
+    inside = np.column_stack([corners, corners + 8])
+    boxes = np.vstack([inside, [[500.0, 500, 540, 540]]])
+    scores = np.concatenate([np.full(500, 0.9), [0.5]])
+    result = ev.evaluate([truth], [Detections.of(boxes, scores, np.zeros(501, dtype=np.int64))])
+    assert result.metrics()["ap"] == pytest.approx(100.0)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -222,3 +223,54 @@ def test_a_finished_run_without_its_marker_is_not_trained_again(
     result = train(next(s for s in plan if s.name == run.name), root / "study" / "train", "cpu")
     assert (result.weights, result.epochs) == (before["weights"], before["epochs"])
     assert (run / "weights" / "best.pt").stat().st_mtime == weights_time  # not retrained
+
+
+def test_the_test_stage_holds_only_the_evaluations_it_compares(
+    finished: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An evaluation holds every scored detection's matches at all ten IoU thresholds: until the
+    # stage ends, only those that a comparison or an interval resamples may stay.
+    import gc
+    import weakref
+
+    from edgeml.vision.bench import score
+    from edgeml.vision.evaluate import Evaluation
+
+    root, _ = finished
+    evaluations: list[weakref.ref[Evaluation]] = []
+    held: list[int] = []
+    differences = study._differences
+
+    def watched_score(*args: Any, **kwargs: Any) -> Any:
+        scored, evaluation = score(*args, **kwargs)
+        evaluations.append(weakref.ref(evaluation))
+        return scored, evaluation
+
+    def counting_differences(*args: Any, **kwargs: Any) -> Any:
+        gc.collect()
+        held.append(sum(ref() is not None for ref in evaluations))
+        return differences(*args, **kwargs)
+
+    monkeypatch.setattr(study, "score", watched_score)
+    monkeypatch.setattr(study, "_differences", counting_differences)
+    result = study.stage_test(toy_context(root, toy_config(), []))
+    mode = config.MODES[stage(root, "modes")["result"]["mode"]]
+    pairs = study._comparisons(mode, stage(root, "compare")["result"])
+    compared = {key for pair in pairs.values() for key in pair}
+    rows = {row["key"] for row in result["rows"]}
+    assert len(rows) > len(compared & rows)  # the stage also scores models it does not compare
+    assert held == [len(compared & rows)]
+
+
+def test_keeping_every_evaluation_changes_no_test_result(
+    finished: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    root, _ = finished
+    context = toy_context(root, toy_config(), [])
+    lean = study.stage_test(context)
+    every = frozenset(row["key"] for row in lean["rows"])
+    monkeypatch.setattr(study, "_resampled", lambda mode, choices: every)
+    # As text, the way the stage record keeps it: a class absent from test scores NaN, never equal.
+    assert json.dumps(study.stage_test(context), sort_keys=True) == json.dumps(lean, sort_keys=True)

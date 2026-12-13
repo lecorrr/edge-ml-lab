@@ -6,7 +6,9 @@ pycocotools' on the same input; a test holds the two together. Two VisDrone choi
 
 - ground truth and detections with at least half their area in an ignored region are dropped
   first, as the official toolkit's `dropObjectsInIgr.m` does;
-- at most 500 detections per image and class are scored (`maxDets=500`, the toolkit's value).
+- then an image's 500 highest-scoring detections are scored, all classes together: the toolkit's
+  `calcAccuracy.m` takes the first 500 lines of an image's results before splitting them by
+  class. pycocotools would keep 500 per class, which only matters past 500 boxes per image.
 
 The official MATLAB toolkit computes VOC-style AP and weights classes by the number of images
 that contain them, so its numbers differ from these and from most published COCO-style figures.
@@ -198,13 +200,14 @@ def _image_parts(truth: Truth, found: Detections) -> dict[tuple[int, str], _Imag
         keep_gt = ~mostly_ignored(gt_boxes, sums)
         gt_boxes, gt_classes = gt_boxes[keep_gt], gt_classes[keep_gt]
         found = found.select(~mostly_ignored(found.boxes, sums))
+    found = found.select(np.argsort(-found.scores, kind="mergesort")[:MAX_DETECTIONS])
     result = {}
     for c in range(len(CLASSES)):
         g = gt_boxes[gt_classes == c]
         mine = found.select(found.classes == c)
         if g.shape[0] == 0 and len(mine) == 0:
             continue
-        order = np.argsort(-mine.scores, kind="mergesort")[:MAX_DETECTIONS]
+        order = np.argsort(-mine.scores, kind="mergesort")
         d, s = mine.boxes[order], mine.scores[order]
         overlaps, g_area, d_area = iou(d, g), areas(g), areas(d)
         for name, (low, high) in AREA_RANGES.items():
