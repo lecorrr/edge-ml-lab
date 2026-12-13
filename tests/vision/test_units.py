@@ -173,6 +173,27 @@ def test_detections_round_trip(tmp_path: Path) -> None:
     np.testing.assert_array_equal(loaded[0].boxes, found[0].boxes)
 
 
+def test_loading_detections_keeps_one_copy_of_the_saved_arrays(tmp_path: Path) -> None:
+    # Reading saved["boxes"] inside the per-frame loop decompressed the whole file once per frame,
+    # and each frame kept its copy alive: rescoring test-dev's 1,610 frames ran out of memory.
+    import tracemalloc
+
+    rng = np.random.default_rng(0)
+    frames, per_frame = 200, 50
+    corners = rng.random((frames, per_frame, 2)) * 100
+    boxes = np.concatenate([corners, corners + 10], axis=2)
+    found = [Detections.of(b, rng.random(per_frame), np.zeros(per_frame)) for b in boxes]
+    store.save_detections(tmp_path / "x.npz", found, {"images": frames})
+    in_memory = frames * per_frame * (4 * 8 + 8 + 8)  # boxes, scores and classes as saved
+    tracemalloc.start()
+    loaded, _ = store.load_detections(tmp_path / "x.npz")
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert len(loaded) == frames
+    np.testing.assert_array_equal(loaded[-1].boxes, found[-1].boxes)
+    assert peak < 5 * in_memory
+
+
 def test_report_writes_missing_numbers_as_na() -> None:
     assert report._f(float("nan")) == "n/a"
     assert report._f(None) == "n/a"
@@ -189,6 +210,29 @@ def test_report_names_the_runs_that_had_crossed_boxes() -> None:
     assert "`a`" not in note
     assert "`c`" not in note
     assert report.crossed_note(rows[:1]) == ""
+
+
+def test_report_lists_the_tiler_first_then_sahi_by_tiles_per_call() -> None:
+    def row(ap: float, ms: float) -> dict[str, dict[str, float]]:
+        return {
+            "metrics": {"ap": ap, "ap50": ap + 10, "ap_small": ap - 5},
+            "latency": {"median_ms": ms, "p99_ms": ms + 1},
+        }
+
+    rows = {
+        "sahi-batch16": row(27.9, 35.2),
+        "sahi-batch1": row(27.8, 61.0),
+        "tiler": row(28.0, 15.8),
+    }
+    text = report.sahi_table({"images": 100, "rows": rows})
+    assert text.index("tiler") < text.index("1 tile per call") < text.index("16 tiles per call")
+    assert "| SAHI, 16 tiles per call | 27.9 | 37.9 | 22.9 | 35.2 | 36.2 |" in text
+
+
+def test_report_gives_each_resampled_row_its_interval() -> None:
+    rows = [{"key": "a", "metrics": {"ap": 23.4, "ap_small": 13.1}}]
+    text = report.intervals_table(rows, {"a": {"ap": [22.0, 24.9], "ap_small": [12.0, 14.2]}})
+    assert "| `a` | 23.4 | 22.0 to 24.9 | 13.1 | 12.0 to 14.2 |" in text
 
 
 def test_pretrained_weights_are_checked_by_hash(

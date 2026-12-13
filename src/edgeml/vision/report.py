@@ -100,6 +100,53 @@ def _share(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.0%}"
 
 
+def sahi_table(sahi: Record) -> str:
+    """SAHI's own pipeline against the study's tiler: the same weights on the same val images."""
+    rows = sahi["rows"]
+    batches = sorted(
+        (name for name in rows if name.startswith("sahi-batch")),
+        key=lambda name: int(name.removeprefix("sahi-batch")),
+    )
+    body = [_pipeline_row("the study's tiler, tiles batched", rows["tiler"])]
+    for name in batches:
+        tiles = int(name.removeprefix("sahi-batch"))
+        label = f"SAHI, {tiles} tile{'' if tiles == 1 else 's'} per call"
+        body.append(_pipeline_row(label, rows[name]))
+    return _table(["Pipeline", "AP", "AP50", "AP small", "ms / frame", "p99 ms"], body)
+
+
+def _pipeline_row(label: str, row: Record) -> list[str]:
+    m, lat = row["metrics"], row["latency"]
+    return [
+        label,
+        _f(m["ap"]),
+        _f(m["ap50"]),
+        _f(m["ap_small"]),
+        _f(lat["median_ms"]),
+        _f(lat["p99_ms"]),
+    ]
+
+
+def intervals_table(rows: Iterable[Record], intervals: dict[str, Record]) -> str:
+    """The test rows that were resampled, each with its own 95% bootstrap interval."""
+    metrics = {r["key"]: r["metrics"] for r in rows}
+    body = [
+        [
+            f"`{key}`",
+            _f(metrics[key]["ap"]),
+            _span(found["ap"]),
+            _f(metrics[key]["ap_small"]),
+            _span(found["ap_small"]),
+        ]
+        for key, found in intervals.items()
+    ]
+    return _table(["Test-dev row", "AP", "95% interval", "AP small", "95% interval"], body)
+
+
+def _span(bounds: list[float]) -> str:
+    return f"{_f(bounds[0])} to {_f(bounds[1])}"
+
+
 def differences_table(differences: dict[str, Record]) -> str:
     rows = [
         [name, f"{d['ap_change']:+.2f}", f"{d['interval'][0]:+.2f} to {d['interval'][1]:+.2f}"]
@@ -133,6 +180,9 @@ def markdown(records: dict[str, Record]) -> str:
         marks = {compare["reference"]: "FP32 reference", compare["deployed"]: "deployed"}
         parts += ["## Backends and precisions (val)\n", scored_table(compare["rows"], marks)]
         parts += [crossed_note(compare["rows"]) + busy_note(compare["rows"])]
+    if "sahi" in records:
+        sahi = records["sahi"]["result"]
+        parts += [f"## SAHI against the tiler (val, {sahi['images']} images)\n", sahi_table(sahi)]
     if "test" in records:
         test = records["test"]["result"]
         parts += [
@@ -140,5 +190,6 @@ def markdown(records: dict[str, Record]) -> str:
             scored_table(test["rows"]),
             crossed_note(test["rows"]) + busy_note(test["rows"]),
         ]
+        parts += ["\n", intervals_table(test["rows"], test["intervals"])]
         parts += ["\n", differences_table(test["differences"])]
     return "\n".join(parts)

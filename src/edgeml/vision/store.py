@@ -74,15 +74,17 @@ def save_detections(path: Path, detections: Sequence[Detections], meta: dict[str
 
 
 def load_detections(path: Path) -> tuple[list[Detections], dict[str, Any]]:
+    # Each saved[...] decompresses the whole array again: read every one once, then slice it.
     with np.load(path) as saved:
-        counts = saved["counts"]
-        if int(counts.sum()) != saved["boxes"].shape[0]:
-            raise VisionError(f"{path}: counts and boxes disagree; the file is damaged")
-        ends = np.cumsum(counts)
-        starts = ends - counts
-        found = [
-            Detections.of(saved["boxes"][s:e], saved["scores"][s:e], saved["classes"][s:e])
-            for s, e in zip(starts, ends, strict=True)
-        ]
+        counts, boxes = saved["counts"], saved["boxes"]
+        scores, classes = saved["scores"], saved["classes"]
         meta: dict[str, Any] = json.loads(str(saved["meta"]))
+    if int(counts.sum()) != boxes.shape[0]:
+        raise VisionError(f"{path}: counts and boxes disagree; the file is damaged")
+    ends = np.cumsum(counts)
+    starts = ends - counts
+    found = [
+        Detections.of(boxes[s:e], scores[s:e], classes[s:e])
+        for s, e in zip(starts, ends, strict=True)
+    ]
     return found, meta

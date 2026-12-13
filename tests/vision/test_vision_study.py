@@ -144,7 +144,9 @@ def test_report_has_every_section(finished: tuple[Path, list[str]]) -> None:
         "## Training runs",
         "## Inference modes",
         "## Backends",
+        "## SAHI",
         "## Test-dev",
+        "| Test-dev row |",
     ):
         assert heading in text
 
