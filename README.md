@@ -5,7 +5,7 @@
 Models taken from training to measured deployment on the hardware they are meant for, in three tracks:
 
 - **Sensors on a microcontroller.** Anomaly detection on industrial sensor data ([SKAB](https://github.com/waico/SKAB)), compressed to an int8 model that runs in TensorFlow Lite Micro on an ESP32-S3, and with CMSIS-NN on Cortex-M4 and Cortex-M33 parts (STM32, nRF). The firmware's C++ detector reproduces the Python one exactly: byte-identical int8 outputs, the same threshold, the same alarms.
-- **Vision on a GPU.** Small objects in high-resolution drone frames ([VisDrone](https://github.com/VisDrone/VisDrone-Dataset)): slice-aided training and SAHI tiling, then structured pruning, distillation, FP16 and INT8 (post-training and quantisation-aware) for TensorRT 11 and ONNX Runtime, measured on an RTX 4060 Ti. The study design is [below](#vision-small-objects-on-a-gpu); its results are pending the run on the GPU.
+- **Vision on a GPU.** Small objects in high-resolution drone frames ([VisDrone](https://github.com/VisDrone/VisDrone-Dataset)): slice-aided training and SAHI tiling, then structured pruning, distillation, FP16 and INT8 (post-training and quantisation-aware) for TensorRT 11 and ONNX Runtime, measured on an RTX 4060 Ti. Tiling lifts YOLO26n from 13.4 to 22.5 AP on test-dev, and TensorRT FP16 runs the tiled model at 8.4 ms per frame with no loss: [design and results](#vision-small-objects-on-a-gpu).
 - **Geometry from one camera.** Circles and rectangles on a printed ChArUco sheet measured in millimetres from a single photo: calibration, subpixel edges traced through the lens model, and a correction for the bias blur puts on curved edges. A synthetic study with exact ground truth puts the median error at 0.004 mm and the 95th percentile at 0.018 mm, and shows what each step is worth.
 
 Every number traces to a run record and a commit.
@@ -94,9 +94,58 @@ VisDrone2019-DET has 6,471 train, 548 val and 1,610 test-dev frames up to 2000x1
 | Which head | YOLO26's one-to-many head with NMS against its NMS-free one-to-one head | AP |
 | What ships | PyTorch FP32 and FP16; ONNX Runtime CPU and CUDA; TensorRT FP32, FP16, four INT8 post-training variants, INT8 QAT; 30% channel-pruned | lowest latency within 1 AP point of FP32 |
 
-Test-dev is scored once, after every choice, with bootstrap intervals and paired differences. AP is COCO-style and equal to pycocotools' (a test checks it), with VisDrone's ignored-region rule from the official toolkit; latency is per frame from decoded pixels to final detections, tiles batched into one call. The design, the metric details and how to deploy the engines elsewhere are in [`docs/vision.md`](docs/vision.md).
+Test-dev is scored once, after every choice, with bootstrap intervals and paired differences. AP is COCO-style and equal to pycocotools' (a test checks it), with two rules from VisDrone's official toolkit: ignored regions, and at most 500 detections per image; latency is per frame from decoded pixels to final detections, tiles batched into one call. The design, the metric details and how to deploy the engines elsewhere are in [`docs/vision.md`](docs/vision.md).
 
-**Results: pending.** The full study runs for several hours on the desktop GPU; this section gets its numbers from the run records when it finishes.
+### Results
+
+Run on an RTX 4060 Ti (driver 595.99, CUDA 13.2, TensorRT 11.5, ONNX Runtime 1.30, PyTorch 2.15, Ultralytics 8.4.231). The models were trained and compressed with v0.3.0rc9. Scoring ran with rc10 and rc11, which fixed VisDrone's 500-detection rule and a memory fault in loading saved detections; the rule moved tiled AP by 0.02 to 0.11 points and changed no choice.
+
+On val, the tile-trained YOLO26n did best on tiles alone (27.97 AP, against 27.65 with the whole frame added and 16.12 on whole frames), its NMS-free head beat NMS (28.56 against 27.97), and it beat its distilled version (26.74), so it is the model compressed below. Test-dev was then scored once, 1,610 frames in PyTorch FP32; ms is the median per frame from decoded pixels to final detections:
+
+| YOLO26 | Trained on | Run on | AP | AP small | ms |
+|---|---|---|---|---|---|
+| n, 3 seeds | whole frames | whole frame at 640 | 13.25 to 13.39 | 5.12 to 5.29 | 5.9 to 6.2 |
+| n, Ultralytics' augmentations | whole frames | whole frame at 640 | 13.14 | 5.36 | 6.0 |
+| n | whole frames | whole frame at 1280 | 18.68 | 10.72 | 10.2 |
+| n | tiles | whole frame at 640 | 12.48 | 4.13 | 6.2 |
+| n | tiles | tiles | 22.53 | 12.55 | 16.4 |
+| n, distilled from s | tiles | tiles | 21.76 | 11.46 | 16.8 |
+| s | tiles | tiles | 26.11 | 15.82 | 29.5 |
+| n, NMS-free head | tiles | tiles | 23.29 | 13.08 | 14.8 |
+
+| On test-dev, paired over the same frames | AP change | 95% interval |
+|---|---|---|
+| Tile training and tiled inference, against whole frames (YOLO26n) | +9.14 | 8.64 to 9.65 |
+| Tiled inference, same tile-trained model | +10.05 | 9.57 to 10.61 |
+| Distillation from YOLO26s | -0.78 | -1.05 to -0.47 |
+| Our aerial augmentations, against Ultralytics' defaults | +0.26 | 0.03 to 0.50 |
+| Deployed INT8 engine, against the FP32 reference | -1.22 | -1.37 to -1.04 |
+
+Tiling is the result. It adds 9 AP points to YOLO26n and more than doubles AP on small objects, for 2.6 times the time per frame; whole frames at 1280 recover a little over half of that gain. It needs both halves: the tile-trained model scores 12.48 on whole frames. Distillation made the student worse. The augmentation gain is small next to the spread between three seeds of one recipe (0.14 points), and the intervals resample frames, not training runs: every model except YOLO26n on whole frames was trained once.
+
+The deployed model (tile-trained YOLO26n, NMS-free head, on tiles) on every backend, test-dev:
+
+| Backend | Precision | AP | AP small | ms | p99 ms |
+|---|---|---|---|---|---|
+| PyTorch | FP32, the reference | 23.29 | 13.08 | 14.8 | 21.7 |
+| PyTorch | FP16 | 23.30 | 13.09 | 10.5 | 15.9 |
+| ONNX Runtime, CPU (Ryzen 9 7900X3D) | FP32 | 23.29 | 13.08 | 75.6 | 102.9 |
+| ONNX Runtime, CUDA | FP32 | 23.29 | 13.08 | 19.7 | 29.8 |
+| ONNX Runtime, CUDA | FP16 | 23.29 | 13.07 | 16.3 | 24.8 |
+| TensorRT | FP32 | 23.29 | 13.08 | 12.4 | 18.3 |
+| TensorRT | FP16 | 23.30 | 13.08 | 8.4 | 12.9 |
+| TensorRT | INT8, entropy calibration | 18.39 | 11.18 | 7.6 | 11.1 |
+| TensorRT | INT8, entropy, head kept in FP16 | 20.15 | 11.97 | 7.5 | 11.2 |
+| TensorRT | INT8, max calibration | 19.80 | 11.29 | 7.0 | 9.8 |
+| TensorRT | INT8, max, head kept in FP16: **deployed** | 22.08 | 12.29 | 7.3 | 10.4 |
+| TensorRT | INT8 after three epochs of QAT | 22.51 | 12.52 | 8.8 | 13.2 |
+| TensorRT, 30% of channels pruned | FP16 | 17.64 | 8.95 | 8.2 | 12.1 |
+
+FP16 costs nothing: TensorRT FP16 keeps the reference AP at 8.4 ms, 1.8 times faster than PyTorch. Post-training INT8 saves another 0.8 to 1.4 ms and costs 1.2 to 4.9 points; keeping the head in FP16 and calibrating on max ranges recovers most of that. The rule picked that engine on val, where it lost 0.99 points, just inside the 1.0 allowed. On test-dev it loses 1.22 (1.04 to 1.37), so on this GPU TensorRT FP16 is the better trade. QAT keeps more accuracy (22.51) but its engine is slower (8.8 ms). Pruning removes 37% of the parameters and 44% of the multiply-accumulates (2.93 to 1.63 billion), costs 5.7 points and saves 0.2 ms.
+
+Against SAHI 0.14.2's own pipeline on 100 val frames with the same weights, the study's tiler scores the same (27.92 AP, against 27.86 for SAHI one tile at a time and 27.83 for 16 tiles per call) at 17.2 ms per frame against 40.4 and 32.9, with a p99 of 28 ms against about 150.
+
+Times are this desktop's. `make vision-report` rebuilds the full report, val tables included, from the run records.
 
 ## Geometry: sizes from one photo
 
@@ -159,7 +208,6 @@ idf.py set-target esp32s3 build flash monitor   # the boot log prints "edgeml: r
 
 ## Pending
 
-- The vision study's results, from the full run on the RTX 4060 Ti.
 - Geometry on real photos: a printed sheet, a calibrated webcam, a bank card and objects measured with a caliper.
 - The ESP32-S3 board has not arrived, so latency, power and esp-nn's S3 assembly kernels are not yet measured on it. After that comes live input from an MPU6050, with its own recordings and a model trained on them.
 - Cycles and power on an STM32 or nRF board: the Cortex-M images link and pass in QEMU, but none has run on silicon.
